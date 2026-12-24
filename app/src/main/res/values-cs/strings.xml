@@ -2092,4 +2092,6 @@
     <string name="home_action_connect_carplay_usb">Zkontrolovat USB připojení</string>
     <string name="carplay_connecting">Připojování k Apple CarPlay…</string>
     <string name="exit_dialog_title_carplay">Ukončit Apple CarPlay?</string>
+    <string name="carplay_auto_reconnect_summary">Spustit CarPlay, když spárovaný iPhone připojí přes Bluetooth</string>
+    <string name="carplay_auto_reconnect_description">iPhone musí být v seznamu automatického spuštění Bluetooth a typ připojení musí být nastaven na Wi-Fi. Pokud se právě zobrazuje Android Auto nebo CarPlay už běží, spuštění se přeskočí, aby se oba o displej nesnažily.</string>
 </resources>

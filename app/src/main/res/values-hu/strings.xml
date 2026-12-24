@@ -2088,4 +2088,6 @@
     <string name="home_action_connect_carplay_usb">USB-kapcsolat ellenőrzése</string>
     <string name="carplay_connecting">Csatlakozás az Apple CarPlay-hez…</string>
     <string name="exit_dialog_title_carplay">Kilépés az Apple CarPlay-ből?</string>
+    <string name="carplay_auto_reconnect_summary">CarPlay indítása, ha egy párosított iPhone kapcsolódva van Bluetoothon</string>
+    <string name="carplay_auto_reconnect_description">Az iPhone-nak a Bluetooth automatikus indítás listában kell lennie, és a kapcsolattípus Wi-Fi-re kell állítva lennie. Ha az Android Auto éppen vetíti, vagy a CarPlay már fut, a start kihagyódik, nehogy kettő is versenyezzen a képernyőért.</string>
 </resources>

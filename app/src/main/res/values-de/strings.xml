@@ -2095,4 +2095,6 @@
     <string name="device_specific_tengshi_sound">Fehlenden Android-Auto-Ton beheben</string>
     <string name="device_specific_tengshi_sound_summary">Schaltet den Ton des Geräts vom Radio auf Android Auto um.</string>
     <string name="device_specific_tengshi_sound_help">Aktiviere die Option, wenn Android Auto sich verbindet, aber kein Ton zu hören ist oder das Radio weiterläuft. Bei jedem Öffnen von Android Auto schaltet Open Headunit den Ton des Geräts auf Android um. Lass sie aus, wenn du über das eigene Bluetooth des Fahrzeugs hörst.</string>
+    <string name="carplay_auto_reconnect_summary">CarPlay starten, wenn ein gekoppelter iPhone per Bluetooth verbindet</string>
+    <string name="carplay_auto_reconnect_description">Das iPhone muss in der Bluetooth-Autostart-Liste stehen und der Verbindungstyp muss auf WLAN eingestellt sein. Wenn Android Auto projiziert oder CarPlay bereits läuft, wird der Start übersprungen, damit die beiden nicht um den Bildschirm kämpfen.</string>
 </resources>

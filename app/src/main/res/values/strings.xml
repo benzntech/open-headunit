@@ -264,6 +264,10 @@
     <string name="no_apps_found">No applications found</string>
     <string name="video">Android Auto</string>
     <string name="self_mode">Self Mode</string>
+    <string name="carplay_mode">CarPlay</string>
+    <string name="carplay_auto_reconnect_label">CarPlay auto-start</string>
+    <string name="carplay_auto_reconnect_summary">Start CarPlay when a paired iPhone connects over Bluetooth</string>
+    <string name="carplay_auto_reconnect_description">The iPhone must be in the Bluetooth auto-start list, and the connection type must be set to Wi-Fi. When Android Auto is projecting, or CarPlay is already running, the start is skipped so the two never fight for the screen.</string>
     <string name="title">Open Headunit</string>
     <string name="remove">Remove</string>
     <string name="usb">USB</string>

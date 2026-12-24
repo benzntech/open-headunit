@@ -2094,4 +2094,6 @@
     <string name="home_action_connect_carplay_usb">USB接続を確認</string>
     <string name="carplay_connecting">Apple CarPlayに接続中…</string>
     <string name="exit_dialog_title_carplay">Apple CarPlayを終了しますか？</string>
+    <string name="carplay_auto_reconnect_summary">ペアリング済み iPhone が Bluetooth で接続されたときに CarPlay を開始</string>
+    <string name="carplay_auto_reconnect_description">iPhone が Bluetooth オートスタート リストに登録されており、接続タイプが Wi-Fi に設定されている必要があります。Android Auto が投影中または CarPlay がすでに実行中の場合は、両方が画面で競合しないよう開始をスキップします。</string>
 </resources>

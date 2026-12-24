@@ -2138,4 +2138,6 @@
     <string name="home_action_connect_carplay_usb">USB कनेक्शन जांचें</string>
     <string name="carplay_connecting">Apple CarPlay से कनेक्ट हो रहा है…</string>
     <string name="exit_dialog_title_carplay">Apple CarPlay से बाहर निकलें?</string>
+    <string name="carplay_auto_reconnect_summary">जोड़े गए iPhone की ब्लूटूथ कनेक्शन पर CarPlay शुरू करें</string>
+    <string name="carplay_auto_reconnect_description">iPhone ब्लूटूथ ऑटो-स्टार्ट सूची में होना चाहिए और कनेक्शन प्रकार Wi-Fi पर सेट होना चाहिए। जब Android Auto प्रोजेक्ट हो रहा हो या CarPlay पहले से चल रहा हो, तो शुरू करना छोड़ दिया जाता है ताकि दोनों स्क्रीन के लिए प्रतिस्पर्धा न करें।</string>
 </resources>

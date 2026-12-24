@@ -2123,4 +2123,6 @@
     <string name="home_action_connect_carplay_usb">Перевірити USB-підключення</string>
     <string name="carplay_connecting">Підключення до Apple CarPlay…</string>
     <string name="exit_dialog_title_carplay">Вийти з Apple CarPlay?</string>
+    <string name="carplay_auto_reconnect_summary">Запускати CarPlay, коли спарений iPhone підключається по Bluetooth</string>
+    <string name="carplay_auto_reconnect_description">iPhone має бути у списку автозапуску Bluetooth, а тип з\'єднання має бути встановлено на Wi-Fi. Коли Android Auto проєктує або CarPlay уже працює, запуск пропущено, щоб вони не змагалися за екран.</string>
 </resources>

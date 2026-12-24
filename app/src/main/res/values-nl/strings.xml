@@ -2092,4 +2092,6 @@
     <string name="home_action_connect_carplay_usb">USB-verbinding controleren</string>
     <string name="carplay_connecting">Verbinden met Apple CarPlay…</string>
     <string name="exit_dialog_title_carplay">Apple CarPlay afsluiten?</string>
+    <string name="carplay_auto_reconnect_summary">CarPlay starten wanneer een gekoppelde iPhone via Bluetooth verbinding maakt</string>
+    <string name="carplay_auto_reconnect_description">De iPhone moet in de Bluetooth-autostartlijst staan en het connectionstype moet op Wi-Fi staan. Wanneer Android Auto projecteert of CarPlay al loopt, wordt de start overgeslagen zodat de twee niet om het scherm vechten.</string>
 </resources>

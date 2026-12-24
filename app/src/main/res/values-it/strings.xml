@@ -2094,4 +2094,6 @@
     <string name="home_action_connect_carplay_usb">Controlla connessione USB</string>
     <string name="carplay_connecting">Connessione ad Apple CarPlay…</string>
     <string name="exit_dialog_title_carplay">Uscire da Apple CarPlay?</string>
+    <string name="carplay_auto_reconnect_summary">Avvia CarPlay quando un iPhone associato si connette in Bluetooth</string>
+    <string name="carplay_auto_reconnect_description">L\'iPhone deve essere nell\'elenco di avvio automatico Bluetooth e il tipo di connessione deve essere impostato su Wi-Fi. Se Android Auto sta proiettando o CarPlay è già in esecuzione, l\'avvio viene saltato perché i due non contendano lo schermo.</string>
 </resources>

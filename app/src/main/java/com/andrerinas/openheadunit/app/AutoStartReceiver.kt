@@ -51,6 +51,13 @@ class AutoStartReceiver : BroadcastReceiver() {
             return
         }
 
+        // Device-protected mirror, not Settings(context): readable at locked boot just like the
+        // MAC list, and keeps this receiver from racing CarPlayAutoStartReceiver on ACL connect.
+        if (Settings.isCarPlayAutoReconnectEnabled(context)) {
+            AppLog.d("AutoStartReceiver: carPlayAutoReconnect enabled, deferring BT auto-start to CarPlayAutoStartReceiver.")
+            return
+        }
+
         // [FIX] Don't trigger auto-start if we are already connected!
         // This prevents activity restarts if BT reconnects during a session.
         if (com.andrerinas.openheadunit.App.provide(context).commManager.isConnected) {

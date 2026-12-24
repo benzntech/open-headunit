@@ -466,6 +466,15 @@
         </receiver>
 
         <receiver
+            android:name=".app.CarPlayAutoStartReceiver"
+            android:directBootAware="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
             android:name=".app.WifiAutoStartReceiver"
             android:directBootAware="true"
             android:exported="true">

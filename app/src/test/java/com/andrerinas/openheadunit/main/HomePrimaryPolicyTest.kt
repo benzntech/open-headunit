@@ -31,14 +31,14 @@ class HomePrimaryPolicyTest {
         val decision = HomePrimaryPolicy.decide(input())
         assertEquals(Connection.USB, decision.primary)
         assertEquals(Status.READY, decision.status)
-        assertEquals(listOf(Connection.WIFI, Connection.SELF), decision.barConnections)
+        assertEquals(listOf(Connection.WIFI, Connection.SELF, Connection.CARPLAY), decision.barConnections)
     }
 
     @Test
     fun `the last connection is the main button when nothing is plugged in`() {
         val decision = HomePrimaryPolicy.decide(input(lastConnection = Connection.WIFI))
         assertEquals(Connection.WIFI, decision.primary)
-        assertEquals(listOf(Connection.USB, Connection.SELF), decision.barConnections)
+        assertEquals(listOf(Connection.USB, Connection.SELF, Connection.CARPLAY), decision.barConnections)
     }
 
     @Test
@@ -279,7 +279,7 @@ class HomePrimaryPolicyTest {
     fun `with no mode chosen the bar on a second page still carries the card's connection`() {
         val decision = HomePrimaryPolicy.decide(input(lastConnection = Connection.WIFI))
         assertEquals(
-            listOf(Connection.USB, Connection.SELF, Connection.WIFI),
+            listOf(Connection.USB, Connection.SELF, Connection.CARPLAY, Connection.WIFI),
             HomePrimaryPolicy.barConnections(decision, emptySet(), carriesEveryConnection = true)
         )
     }
@@ -288,7 +288,7 @@ class HomePrimaryPolicyTest {
     fun `a single page leaves the card's connection off the bar`() {
         val decision = HomePrimaryPolicy.decide(input())
         assertEquals(
-            listOf(Connection.WIFI, Connection.SELF),
+            listOf(Connection.WIFI, Connection.SELF, Connection.CARPLAY),
             HomePrimaryPolicy.barConnections(decision, emptySet(), carriesEveryConnection = false)
         )
     }

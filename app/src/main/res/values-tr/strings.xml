@@ -2087,4 +2087,6 @@
     <string name="home_action_connect_carplay_usb">USB bağlantısını kontrol et</string>
     <string name="carplay_connecting">Apple CarPlay\'e bağlanılıyor…</string>
     <string name="exit_dialog_title_carplay">Apple CarPlay\'den çıkılsın mı?</string>
+    <string name="carplay_auto_reconnect_summary">Eşleşmiş iPhone Bluetooth ile bağlandığında CarPlay\'i başlat</string>
+    <string name="carplay_auto_reconnect_description">iPhone\'un Bluetooth otomatik başlatma listesinde olması ve bağlantı türünün Wi-Fi olarak ayarlanması gerekir. Android Auto yansıtma yapıyorsa veya CarPlay zaten çalışıyorsa, ikisinin ekran için yarışmaması için başlatma atlanır.</string>
 </resources>

@@ -57,6 +57,7 @@ class AutoStartFragment : Fragment() {
     private var pendingExternalPowerDelaySeconds: Int? = null
     private var pendingExternalPowerScreenOff: Boolean? = null
     private var pendingAutoStartOnWifi: Boolean? = null
+    private var pendingCarPlayAutoReconnect: Boolean? = null
 
     /** Which list the device picker edits; remembered across the permission and enable prompts. */
     private enum class BtPickerTarget { AUTO_START, AUTO_DISCONNECT }
@@ -108,6 +109,7 @@ class AutoStartFragment : Fragment() {
         pendingExternalPowerDelaySeconds = settings.externalPowerDisconnectDelaySeconds
         pendingExternalPowerScreenOff = settings.externalPowerScreenOff
         pendingAutoStartOnWifi = settings.autoStartOnWifi
+        pendingCarPlayAutoReconnect = settings.carPlayAutoReconnect
         pendingAutoStartWifiSsid = settings.autoStartWifiSsid
         pendingReopenOnReconnection = settings.rawReopenOnReconnection
 
@@ -230,6 +232,10 @@ class AutoStartFragment : Fragment() {
             Settings.syncAutoStartWifiSsidToDeviceStorage(requireContext(), it)
         }
         pendingReopenOnReconnection?.let { if (it != settings.rawReopenOnReconnection) settings.rawReopenOnReconnection = it }
+        pendingCarPlayAutoReconnect?.let {
+            if (it != settings.carPlayAutoReconnect) settings.carPlayAutoReconnect = it
+            Settings.syncCarPlayAutoReconnectToDeviceStorage(requireContext(), it)
+        }
         settings.autoDisconnectBluetoothDeviceMacs = pendingAutoDisconnectBtMacs.toSet()
         pendingAutoDisconnectBtDelaySeconds?.let { if (it != settings.autoDisconnectBtDelaySeconds) settings.autoDisconnectBtDelaySeconds = it }
         pendingExternalPowerDisconnect?.let { if (it != settings.externalPowerDisconnect) settings.externalPowerDisconnect = it }
@@ -284,7 +290,8 @@ class AutoStartFragment : Fragment() {
     }
 
     private fun checkChanges() {
-        hasChanges = pendingAutoStartOnBoot != settings.autoStartOnBoot ||
+        hasChanges = pendingCarPlayAutoReconnect != settings.carPlayAutoReconnect ||
+                pendingAutoStartOnBoot != settings.autoStartOnBoot ||
                 pendingAutoStartOnBootInBackground != settings.autoStartOnBootInBackground ||
                 pendingAutoStartOnScreenOn != settings.autoStartOnScreenOn ||
                 pendingUsbConnectOnPlugIn != settings.usbConnectOnPlugIn ||
@@ -430,6 +437,19 @@ class AutoStartFragment : Fragment() {
             }
         ))
 
+        items.add(SettingItem.ToggleSettingEntry(
+            stableId = "carPlayAutoReconnect",
+            nameResId = R.string.carplay_auto_reconnect_label,
+            descriptionResId = R.string.carplay_auto_reconnect_summary,
+            helpResId = R.string.carplay_auto_reconnect_description,
+            isChecked = pendingCarPlayAutoReconnect ?: false,
+            onCheckedChanged = { isChecked ->
+                pendingCarPlayAutoReconnect = isChecked
+                checkChanges()
+                updateSettingsList()
+            }
+        ))
+
         if (AutoStartOverlayPolicy.showsNotice(
                 overlayGranted = AppPermissions.isOverlayGranted(requireContext()),
                 launches = launchesOnItsOwn(),
@@ -558,10 +578,12 @@ class AutoStartFragment : Fragment() {
         val usbIds = setOf("usbConnectOnPlugIn", "autoStartUsb", "reopenOnReconnection")
         val wifiIds = setOf("autoStartWifiWarning", "autoStartWifi", "autoStartWifiSsid")
         val btIds = setOf("autoStartBt", "autoDisconnectBt", "autoDisconnectBtDelay")
+        val carplayIds = setOf("carPlayAutoReconnect")
         val filtered = items.filterNot { item ->
             (item.stableId in usbIds && !settings.showsUsb()) ||
                 (item.stableId in wifiIds && !settings.showsWifi()) ||
-                (item.stableId in btIds && !settings.showsWifi() && !settings.showsSelf())
+                (item.stableId in btIds && !settings.showsWifi() && !settings.showsSelf()) ||
+                (item.stableId in carplayIds && !settings.showsCarPlay())
         }
 
         settingsAdapter.submitList(filtered) {

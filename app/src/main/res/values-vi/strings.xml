@@ -2094,4 +2094,6 @@
     <string name="home_action_connect_carplay_usb">Kiểm tra kết nối USB</string>
     <string name="carplay_connecting">Đang kết nối Apple CarPlay…</string>
     <string name="exit_dialog_title_carplay">Thoát Apple CarPlay?</string>
+    <string name="carplay_auto_reconnect_summary">Bắt đầu CarPlay khi iPhone đã ghép nối kết nối qua Bluetooth</string>
+    <string name="carplay_auto_reconnect_description">iPhone phải có trong danh sách tự động khởi động Bluetooth và loại kết nối phải đặt là Wi-Fi. Khi Android Auto đang chiếu hoặc CarPlay đã chạy, việc khởi động sẽ bị bỏ qua để cả hai không tranh giành màn hình.</string>
 </resources>

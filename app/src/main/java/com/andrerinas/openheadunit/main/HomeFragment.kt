@@ -123,6 +123,7 @@ class HomeFragment : Fragment() {
     private lateinit var usbTile: View
     private lateinit var settingsTile: View
     private lateinit var wifiTile: View
+    private lateinit var carplayTile: View
     private lateinit var exitButton: View
     private lateinit var appsButton: View
     private var sidebarAppsButton: View? = null
@@ -229,6 +230,7 @@ class HomeFragment : Fragment() {
         usbTile = container.findViewById(R.id.usb_button)
         settingsTile = container.findViewById(R.id.settings_button)
         wifiTile = container.findViewById(R.id.wifi_button)
+        carplayTile = container.findViewById(R.id.carplay_button)
         exitButton = container.findViewById(R.id.exit_button)
         appsButton = container.findViewById(R.id.apps_button)
         sidebarAppsButton = container.findViewById(R.id.sidebar_apps_button)
@@ -529,15 +531,20 @@ class HomeFragment : Fragment() {
         val appSettings = App.provide(ctx).settings
         val usbPhone = detectedUsbPhone(ctx)
         val chosen = HomeUiHelper.chosenConnections(appSettings)
+        val carPlayLive = isCarPlayLive()
         val decision = HomePrimaryPolicy.decide(
             HomePrimaryPolicy.Input(
                 chosen = chosen,
                 lastConnection = HomeUiHelper.lastConnection(appSettings),
                 usbPhoneDetected = usbPhone != null,
-                sessionActive = sessionLive(),
+                sessionActive = sessionLive() || carPlayLive,
                 reconnectTarget = reconnectTarget,
                 wifiScanning = AapService.scanningState.value,
-                sessionConnection = transportConnection().takeIf { sessionLive() },
+                sessionConnection = if (carPlayLive) {
+                    HomePrimaryPolicy.Connection.CARPLAY
+                } else {
+                    transportConnection().takeIf { sessionLive() }
+                },
                 stage = shownStage(),
                 attemptConnection = transportConnection().takeIf { !sessionLive() }
             )
@@ -1879,6 +1886,7 @@ class HomeFragment : Fragment() {
             openNetworkList()
             true
         }
+        carplayTile.setOnClickListener { onCarPlayClicked() }
         settingsTile.setOnClickListener {
             startActivity(Intent(requireContext(), SettingsActivity::class.java))
         }
@@ -1954,8 +1962,36 @@ class HomeFragment : Fragment() {
                 HomePrimaryPolicy.Connection.USB -> onUsbClicked()
                 HomePrimaryPolicy.Connection.WIFI -> onWifiClicked()
                 HomePrimaryPolicy.Connection.SELF -> onSelfModeClicked()
+                HomePrimaryPolicy.Connection.CARPLAY -> onCarPlayClicked()
             }
         }
+    }
+
+    private fun onCarPlayClicked() {
+        val ctx = requireContext()
+        val settings = App.provide(ctx).settings
+        if (!settings.showsCarPlay()) {
+            ToastUtils.showToast(ctx, R.string.carplay_mode, Toast.LENGTH_SHORT)
+            return
+        }
+        if (isCarPlayLive()) {
+            openCarPlayProjection()
+            return
+        }
+        if (!com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeWiring.enabled(ctx)) {
+            startActivity(Intent(ctx, SettingsActivity::class.java))
+            return
+        }
+        if (AapService.instance == null) {
+            ContextCompat.startForegroundService(
+                ctx,
+                Intent(ctx, AapService::class.java).setAction(AapService.ACTION_CARPLAY_BT_AUTO_START),
+            )
+            ToastUtils.showToast(ctx, R.string.home_subtitle_carplay_listening, Toast.LENGTH_SHORT, force = true)
+            renderHome()
+            return
+        }
+        handleCarPlayOnlyAction(wireless = true)
     }
 
     private fun exitApp() {

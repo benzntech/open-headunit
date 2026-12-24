@@ -2140,4 +2140,6 @@
     <string name="home_action_connect_carplay_usb">Verificar ligação USB</string>
     <string name="carplay_connecting">A ligar ao Apple CarPlay…</string>
     <string name="exit_dialog_title_carplay">Sair do Apple CarPlay?</string>
+    <string name="carplay_auto_reconnect_summary">Iniciar o CarPlay quando um iPhone emparehado se ligar por Bluetooth</string>
+    <string name="carplay_auto_reconnect_description">O iPhone tem de estar na lista de arranco automático do Bluetooth e o tipo de ligação tem de estar definido como Wi-Fi. Quando o Android Auto estiver a projetar ou o CarPlay já estiver em execução, o arranco é saltado para que não disputem o ecrã.</string>
 </resources>

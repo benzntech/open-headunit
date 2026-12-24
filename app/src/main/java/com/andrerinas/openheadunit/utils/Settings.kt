@@ -989,6 +989,14 @@ class Settings(private val context: Context) {
         get() = prefs.getBoolean("carplay-native-enabled", false)
         set(value) { prefs.edit().putBoolean("carplay-native-enabled", value).apply() }
 
+    /** Start native Wireless CarPlay when a listed iPhone connects over Bluetooth. */
+    var carPlayAutoReconnect: Boolean
+        get() = prefs.getBoolean(KEY_CARPLAY_AUTO_RECONNECT, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_CARPLAY_AUTO_RECONNECT, value).apply()
+            syncCarPlayAutoReconnectToDeviceStorage(context, value)
+        }
+
     /** Which network wireless CarPlay puts the iPhone on. WiFi Direct unless the user picks a named network. */
     var carPlayWirelessLink: CarPlayWirelessLink
         get() = CarPlayWirelessLink.byIdOrDefault(prefs.getInt("carplay-wireless-link", -1))
@@ -2262,6 +2270,7 @@ class Settings(private val context: Context) {
             // reset kept auto-starting on the old phone.
             syncAutoStartBtMacsToDeviceStorage(context, emptySet())
             syncUsbBlacklistToDeviceStorage(context, emptySet())
+            syncCarPlayAutoReconnectToDeviceStorage(context, false)
         }
     }
 
@@ -2473,6 +2482,9 @@ class Settings(private val context: Context) {
         const val CONNECTION_TYPE_WIFI = "wifi"
         const val CONNECTION_TYPE_USB = "usb"
         const val CONNECTION_TYPE_NEARBY = "nearby"
+        const val CONNECTION_TYPE_CARPLAY = "carplay"
+
+        const val KEY_CARPLAY_AUTO_RECONNECT = "carplay-auto-reconnect"
 
         /** SharedPreferences key; also used by [com.andrerinas.openheadunit.aap.AapService] for change listener. */
         const val KEY_SYNC_MEDIA_SESSION_AA_METADATA = "sync-media-session-aa-metadata"
@@ -2860,6 +2872,26 @@ class Settings(private val context: Context) {
                 deviceContext.getSharedPreferences(DEVICE_PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
                     .putStringSet(KEY_AUTO_START_BT_MACS, macs)
+                    .apply()
+            }
+        }
+
+        fun isCarPlayAutoReconnectEnabled(context: Context): Boolean {
+            val prefs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                context.createDeviceProtectedStorageContext()
+                    .getSharedPreferences(DEVICE_PREFS_NAME, Context.MODE_PRIVATE)
+            } else {
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            }
+            return prefs.getBoolean(KEY_CARPLAY_AUTO_RECONNECT, false)
+        }
+
+        fun syncCarPlayAutoReconnectToDeviceStorage(context: Context, enabled: Boolean) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                context.createDeviceProtectedStorageContext()
+                    .getSharedPreferences(DEVICE_PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_CARPLAY_AUTO_RECONNECT, enabled)
                     .apply()
             }
         }

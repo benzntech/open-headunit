@@ -2093,4 +2093,6 @@
     <string name="home_action_connect_carplay_usb">التحقق من اتصال USB</string>
     <string name="carplay_connecting">جارٍ الاتصال بـ Apple CarPlay…</string>
     <string name="exit_dialog_title_carplay">إنهاء Apple CarPlay؟</string>
+    <string name="carplay_auto_reconnect_summary">تشغيل CarPlay عند اتصال iPhone معزّز عبر البلوتوث</string>
+    <string name="carplay_auto_reconnect_description">يجب أن يكون iPhone على قائمة بدء التشغيل التلقائي للبلوتوث وأن يكون نوع الاتصال مضبوطًا على Wi-Fi. عند عرض Android Auto أو عند تشغيل CarPlay بالفعل، يتم تجاوز البدء حتى لا يتنازع الاثنان على الشاشة.</string>
 </resources>

@@ -91,7 +91,7 @@ object HomeUiHelper {
     )
 
     private val scaledTiles = listOf(
-        R.id.usb_button, R.id.wifi_button, R.id.self_mode_button, R.id.settings_button, R.id.exit_button,
+        R.id.usb_button, R.id.wifi_button, R.id.self_mode_button, R.id.carplay_button, R.id.settings_button, R.id.exit_button,
         R.id.sidebar_apps_button,
         // The scroll view keeps the tiles' width, so it scales with them.
         R.id.home_bar_scroll
@@ -102,22 +102,35 @@ object HomeUiHelper {
      * the icon like the others, so it stays readable at the smallest scale too.
      */
     private val fittedTiles = listOf(
-        R.id.usb_button, R.id.wifi_button, R.id.self_mode_button, R.id.settings_button, R.id.exit_button,
+        R.id.usb_button, R.id.wifi_button, R.id.self_mode_button, R.id.carplay_button, R.id.settings_button, R.id.exit_button,
         R.id.sidebar_apps_button,
         R.id.home_bar_scroll
     )
 
-    fun chosenConnections(settings: Settings): Set<Connection> = settings.connectionModes.map {
-        when (it) {
-            Settings.ConnectionMode.USB -> Connection.USB
-            Settings.ConnectionMode.WIFI -> Connection.WIFI
-            Settings.ConnectionMode.SELF -> Connection.SELF
+    fun chosenConnections(settings: Settings): Set<Connection> {
+        val modes = if (settings.connectionModes.isEmpty()) {
+            setOf(Connection.USB, Connection.WIFI, Connection.SELF)
+        } else {
+            settings.connectionModes.map {
+                when (it) {
+                    Settings.ConnectionMode.USB -> Connection.USB
+                    Settings.ConnectionMode.WIFI -> Connection.WIFI
+                    Settings.ConnectionMode.SELF -> Connection.SELF
+                }
+            }.toSet()
         }
-    }.toSet()
+        return if (settings.showsAndroidAuto()) {
+            if (settings.showsCarPlay()) modes + Connection.CARPLAY else modes
+        } else {
+            // In CarPlay-only mode the primary card itself stands for CarPlay, keeping USB/Wi-Fi choice intact.
+            modes - Connection.SELF
+        }
+    }
 
     fun lastConnection(settings: Settings): Connection? = when (settings.lastConnectionType) {
         Settings.CONNECTION_TYPE_USB -> Connection.USB
         Settings.CONNECTION_TYPE_WIFI, Settings.CONNECTION_TYPE_NEARBY -> Connection.WIFI
+        Settings.CONNECTION_TYPE_CARPLAY -> Connection.CARPLAY
         else -> null
     }
 
@@ -125,6 +138,7 @@ object HomeUiHelper {
         Connection.USB -> R.id.usb_button
         Connection.WIFI -> R.id.wifi_button
         Connection.SELF -> R.id.self_mode_button
+        Connection.CARPLAY -> R.id.carplay_button
     }
 
     /**
@@ -186,6 +200,7 @@ object HomeUiHelper {
         @ColorInt val usb: Int,
         @ColorInt val wifi: Int,
         @ColorInt val self: Int,
+        @ColorInt val carplay: Int,
         @ColorInt val monochrome: Int,
         @ColorInt val countdownRing: Int,
         val surfaceOpacityPercent: Int = HomeSurfaceOpacityPolicy.DEFAULT
@@ -230,6 +245,7 @@ object HomeUiHelper {
             usb = color(R.color.home_usb, R.color.home_extreme_usb),
             wifi = color(R.color.home_wifi, R.color.home_extreme_wifi),
             self = color(R.color.home_self, R.color.home_extreme_self),
+            carplay = color(R.color.home_carplay, R.color.home_extreme_carplay),
             monochrome = color(R.color.home_monochrome, R.color.home_extreme_monochrome),
             countdownRing = color(R.color.home_countdown_ring, R.color.home_extreme_countdown_ring),
             surfaceOpacityPercent = surfaceOpacityPercent
@@ -927,6 +943,7 @@ object HomeUiHelper {
             Connection.USB -> if (usbAsWireless) R.drawable.ic_link_white else R.drawable.ic_usb_white
             Connection.WIFI -> R.drawable.ic_link_white
             Connection.SELF -> R.drawable.ic_launch_white
+            Connection.CARPLAY -> R.drawable.ic_sym_carplay
         }
     }
 
@@ -1113,6 +1130,7 @@ object HomeUiHelper {
         Connection.USB -> settings.customUsbButtonColor
         Connection.WIFI -> settings.customWifiButtonColor
         Connection.SELF -> settings.customSelfModeButtonColor
+        Connection.CARPLAY -> 0
     }
 
     /** The design's own color for the connection, the one a user who never picked one sees. */
@@ -1120,6 +1138,7 @@ object HomeUiHelper {
         Connection.USB -> palette.usb
         Connection.WIFI -> palette.wifi
         Connection.SELF -> palette.self
+        Connection.CARPLAY -> palette.carplay
     }
 
     internal fun kickerRes(decision: Decision, usbAsWireless: Boolean = false): Int = when (decision.status) {
@@ -1137,6 +1156,7 @@ object HomeUiHelper {
             }
             Connection.WIFI -> R.string.home_kicker_wireless
             Connection.SELF -> R.string.self_mode
+            Connection.CARPLAY -> R.string.carplay_mode
         }
     }
 
@@ -1152,6 +1172,7 @@ object HomeUiHelper {
                 Connection.USB -> if (usbAsWireless) R.string.home_title_wifi_ready else R.string.home_title_usb_ready
                 Connection.WIFI -> R.string.home_title_wifi_ready
                 Connection.SELF -> R.string.home_title_self_ready
+                Connection.CARPLAY -> R.string.home_title_carplay_ready
             }
         )
     }
@@ -1354,6 +1375,7 @@ object HomeUiHelper {
             R.string.home_subtitle_usb
         }
         decision.primary == Connection.WIFI -> R.string.home_subtitle_wifi
+        decision.primary == Connection.CARPLAY -> R.string.home_subtitle_carplay_wireless
         else -> R.string.home_subtitle_self
     }
 
@@ -1365,6 +1387,7 @@ object HomeUiHelper {
             Connection.USB -> if (usbAsWireless) R.string.home_action_connect_now else R.string.home_action_connect_usb
             Connection.WIFI -> R.string.home_action_connect_wifi
             Connection.SELF -> R.string.home_action_start_self_mode
+            Connection.CARPLAY -> R.string.home_action_start_carplay_wireless
         }
     }
 
@@ -1372,6 +1395,7 @@ object HomeUiHelper {
         Connection.USB -> R.drawable.ic_usb_white
         Connection.WIFI -> R.drawable.ic_network_wifi_white
         Connection.SELF -> R.drawable.ic_launch_white
+        Connection.CARPLAY -> R.drawable.ic_sym_carplay
     }
 
     private fun rounded(color: Int, radiusPx: Float) = GradientDrawable().apply {

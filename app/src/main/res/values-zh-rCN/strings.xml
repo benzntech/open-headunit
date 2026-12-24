@@ -2090,4 +2090,6 @@
     <string name="home_action_connect_carplay_usb">检查 USB 连接</string>
     <string name="carplay_connecting">正在连接 Apple CarPlay…</string>
     <string name="exit_dialog_title_carplay">退出 Apple CarPlay？</string>
+    <string name="carplay_auto_reconnect_summary">配对的 iPhone 通过蓝牙连接时启动 CarPlay</string>
+    <string name="carplay_auto_reconnect_description">iPhone 必须位于蓝牙自动启动列表中，且连接类型必须设置为 Wi-Fi。当 Android Auto 正在投射或 CarPlay 已在运行时，跳过启动，避免两者抢占屏幕。</string>
 </resources>

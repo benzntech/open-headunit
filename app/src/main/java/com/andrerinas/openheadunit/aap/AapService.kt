@@ -4518,6 +4518,28 @@ class AapService : Service() {
                 }
                 carPlayWirelessManagerIfMade?.setPromptHold(false)
             }
+            ACTION_CARPLAY_BT_AUTO_START -> {
+                val mac = intent?.getStringExtra(EXTRA_CARPLAY_DEVICE_MAC)?.takeIf { it.isNotBlank() }
+                if (!settings.showsCarPlay() || !settings.showsWifi() || !CarPlayNativeWiring.enabled(this)) {
+                    AppLog.i("AapService: CarPlay BT auto-start skipped (wireless CarPlay disabled or unavailable)")
+                } else if (
+                    commManager.isConnected ||
+                    commManager.connectionState.value is CommManager.ConnectionState.Connecting ||
+                    carPlayNativeManagerIfMade?.isLive == true ||
+                    carPlayWirelessManagerIfMade?.isLive == true
+                ) {
+                    AppLog.i("AapService: CarPlay BT auto-start skipped (session already active)")
+                } else {
+                    serviceScope.launch(Dispatchers.IO) {
+                        if (mac != null) {
+                            AppLog.i("AapService: CarPlay BT auto-start connecting to $mac")
+                            carPlayWirelessManager?.connectToPhone(mac)
+                        } else {
+                            carPlayWirelessManager?.start()
+                        }
+                    }
+                }
+            }
             ACTION_BT_AUTO_START          -> {
                 // A Native mode stopped by a user exit stays dead unless something re-arms it, but
                 // a re-arm recreates the network and costs the phone its saved profile. So Native is
@@ -5013,6 +5035,8 @@ class AapService : Service() {
         const val ACTION_STOP_SELF_MODE            = "com.andrerinas.openheadunit.ACTION_STOP_SELF_MODE"
         const val ACTION_START_WIRELESS            = "com.andrerinas.openheadunit.ACTION_START_WIRELESS"
         const val ACTION_BT_AUTO_START              = "com.andrerinas.openheadunit.ACTION_BT_AUTO_START"
+        const val ACTION_CARPLAY_BT_AUTO_START      = "com.andrerinas.openheadunit.ACTION_CARPLAY_BT_AUTO_START"
+        const val EXTRA_CARPLAY_DEVICE_MAC          = "carplay_device_mac"
         const val ACTION_START_WIRELESS_SCAN       = "com.andrerinas.openheadunit.ACTION_START_WIRELESS_SCAN"
         const val ACTION_STOP_WIRELESS             = "com.andrerinas.openheadunit.ACTION_STOP_WIRELESS"
         const val ACTION_CANCEL_WIRELESS           = "com.andrerinas.openheadunit.ACTION_CANCEL_WIRELESS"
