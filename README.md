@@ -155,6 +155,13 @@ export HEADUNIT_KEY_PASSWORD="YOUR_KEY_PASSWORD"
 
 CarPlay support is based on LIVI by Lasse Heitgres (https://github.com/f-io/LIVI).
 
+Parts of the in-tree native CarPlay receiver (`connection/carplaynative/`) were also informed by or ported from:
+- [xcertplay](https://github.com/shilapi/xcertplay) (GPL-3.0)
+- [DiPlay](https://github.com/shihabal3amri/DiPlay) (GPL-3.0, based on xcertplay) — protocol design and helper behavior only; no DiPlay submodule, vendor directory, or external imports are included
+- [CarLink](https://github.com/F-e-n-y-x/CarLink) (AGPL-3.0) — USB phone classification policy
+
+See [NOTICE](NOTICE) for per-file attribution and the license-compliance note for derived protocol code. Open Headunit is licensed under AGPL-3.0 (see [LICENSE](LICENSE)).
+
 ## Original Headunit
 Headunit for Android Auto (tm)
 
