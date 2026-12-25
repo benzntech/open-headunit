@@ -32,6 +32,7 @@ class CarPlayBluetoothIap2(
 
     private val running = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
+    private val dialing = AtomicBoolean(false)
     @Volatile private var iap2Server: BluetoothServerSocket? = null
     @Volatile private var carPlayServer: BluetoothServerSocket? = null
     @Volatile private var activeIap2Socket: BluetoothSocket? = null
@@ -69,6 +70,7 @@ class CarPlayBluetoothIap2(
     @SuppressLint("MissingPermission")
     fun connectTo(device: BluetoothDevice): Boolean {
         if (closed.get() || isIap2Connected) return isIap2Connected
+        if (!dialing.compareAndSet(false, true)) return false
         var sock: BluetoothSocket? = null
         return try {
             AppLog.i("CarPlayWireless: initiating Bluetooth iAP2 to ${device.address}")
@@ -82,6 +84,8 @@ class CarPlayBluetoothIap2(
             AppLog.w("CarPlayWireless: Bluetooth iAP2 connect to ${device.address} failed (${e.message})")
             runCatching { sock?.close() }
             false
+        } finally {
+            dialing.set(false)
         }
     }
 

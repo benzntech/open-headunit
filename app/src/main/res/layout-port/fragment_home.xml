@@ -93,6 +93,19 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/carplay_button"
+            style="@style/HomeTile"
+            android:layout_width="0dp"
+            android:layout_weight="1">
+            <ImageView
+                style="@style/HomeTileIcon"
+                app:srcCompat="@drawable/ic_sym_carplay" />
+            <com.andrerinas.openheadunit.view.WordFitTextView
+                style="@style/HomeTileLabel.Wrap"
+                android:text="@string/carplay_mode" />
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/settings_button"
             style="@style/HomeTile"
             android:layout_width="0dp"
