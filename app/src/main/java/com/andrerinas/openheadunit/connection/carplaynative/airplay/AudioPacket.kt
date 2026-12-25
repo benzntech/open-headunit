@@ -48,9 +48,12 @@ class AudioPacketOpener(key: ByteArray) {
         private const val TAIL_LEN = CarPlayCrypto.TAG_SIZE + NONCE_LEN
 
         /** CarPlay sends 16-bit samples big-endian; the audio track takes little-endian. An odd last byte stays. */
-        fun swapS16InPlace(payload: ByteArray): ByteArray {
-            var i = 0
-            while (i + 1 < payload.size) {
+        fun swapS16InPlace(payload: ByteArray): ByteArray = swapS16InPlace(payload, 0, payload.size)
+
+        fun swapS16InPlace(payload: ByteArray, offset: Int, length: Int): ByteArray {
+            var i = offset
+            val end = offset + length
+            while (i + 1 < end) {
                 val tmp = payload[i]
                 payload[i] = payload[i + 1]
                 payload[i + 1] = tmp

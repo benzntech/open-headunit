@@ -51,8 +51,30 @@ class CarPlayMdnsResponder(
 
     private val running = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
-    private var socket: MulticastSocket? = null
+    private val socketLock = Any()
+    @Volatile private var activeSocket: MdnsSocket? = null
     private var thread: Thread? = null
+    private var degraded = false
+    private var needsBurst = false
+    private var nextRebindMs = 0L
+
+    internal interface MdnsSocket : Closeable {
+        val interfaceName: String?
+        val interfaceIndex: Int
+        fun send(bytes: ByteArray)
+        /** Returns bytes received, or -1 on timeout. */
+        fun receive(buf: ByteArray): Int
+    }
+
+    internal data class ResolvedInterface(
+        val name: String,
+        val index: Int,
+        val native: NetworkInterface? = null,
+    )
+
+    internal var resolveInterface: () -> ResolvedInterface? = ::resolveBindInterface
+    internal var openSocket: (ResolvedInterface) -> MdnsSocket = ::openMulticastSocket
+    internal var clock: () -> Long = System::currentTimeMillis
 
     private var seenInstance: String? = null
     private var seenHost: String? = null
@@ -71,25 +93,29 @@ class CarPlayMdnsResponder(
     @Throws(IOException::class)
     fun start() {
         check(!closed.get() && running.compareAndSet(false, true)) { "CarPlayMdnsResponder is single use" }
-        val iface = runCatching { NetworkInterface.getByInetAddress(bindAddress) }.getOrNull()
-        val sock = MulticastSocket(null).apply {
-            reuseAddress = true
-            bind(InetSocketAddress(MDNS_PORT))
-            soTimeout = RECV_TIMEOUT_MS
-            timeToLive = 255
-        }
-        try {
-            if (iface != null) {
-                sock.networkInterface = iface
-                sock.joinGroup(InetSocketAddress(MDNS_GROUP, MDNS_PORT), iface)
-            } else {
-                sock.joinGroup(MDNS_GROUP)
+        val iface = resolveInterface()
+        if (iface != null) {
+            try {
+                val sock = openSocket(iface)
+                synchronized(socketLock) {
+                    if (closed.get()) {
+                        runCatching { sock.close() }
+                        return
+                    }
+                    activeSocket = sock
+                }
+                AppLog.i("CarPlayWireless: mDNS bound to ${iface.name} (index=${iface.index}, addr=${bindAddress.hostAddress})")
+            } catch (e: Exception) {
+                degraded = true
+                nextRebindMs = clock() + REBIND_RETRY_MS
+                AppLog.w("CarPlayWireless: mDNS initial bind to ${iface.name} (index=${iface.index}) failed (${e.message}); waiting to rebind")
             }
-        } catch (e: Exception) {
-            AppLog.w("CarPlayWireless: mDNS joinGroup failed on ${iface?.name ?: "default"} (${e.message})")
+        } else {
+            degraded = true
+            nextRebindMs = clock() + REBIND_RETRY_MS
+            AppLog.w("CarPlayWireless: mDNS interface for ${bindAddress.hostAddress} unavailable at start; waiting to bind")
         }
-        socket = sock
-        thread = Thread({ runLoop(sock) }, "carplay-mdns").apply { isDaemon = true; start() }
+        thread = Thread({ runLoop() }, "carplay-mdns").apply { isDaemon = true; start() }
     }
 
     /** Resets cached phone discovery state (e.g. after a session ends so reconnects can rediscover). */
@@ -104,54 +130,139 @@ class CarPlayMdnsResponder(
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         running.set(false)
-        val sock = socket
-        socket = null
+        val sock = synchronized(socketLock) {
+            activeSocket.also { activeSocket = null }
+        }
+        val t = thread
+        t?.interrupt()
         if (sock != null) {
-            runCatching { sendPacket(sock, buildAnnouncement(ttlSeconds = 0)) }
+            runCatching { sock.send(buildAnnouncement(ttlSeconds = 0)) }
             runCatching { sock.close() }
         }
-        thread?.let { if (it !== Thread.currentThread()) runCatching { it.join(1000) } }
+        t?.let { if (it !== Thread.currentThread()) runCatching { it.join(1000) } }
         thread = null
     }
 
-    private fun runLoop(sock: MulticastSocket) {
+    private fun runLoop() {
         val announce = buildAnnouncement(ttlSeconds = DEFAULT_TTL)
         val phoneQuery = buildPtrQuery("_carplay-ctrl._tcp.local")
-        sendPacket(sock, announce)
-        sendPacket(sock, phoneQuery)
-        var lastAnnounceMs = System.currentTimeMillis()
-        var lastQueryMs = lastAnnounceMs
-        var initialBurst = 2
+        var lastAnnounceMs = 0L
+        var lastQueryMs = 0L
+        var lastIfaceCheckMs = clock()
+        var initialBurst = if (activeSocket != null) 2 else 0
+        if (activeSocket != null) {
+            val now = clock()
+            sendPacket(announce)
+            sendPacket(phoneQuery)
+            lastAnnounceMs = now
+            lastQueryMs = now
+        }
         val buf = ByteArray(4096)
-        val packet = DatagramPacket(buf, buf.size)
         while (running.get()) {
-            val now = System.currentTimeMillis()
+            var now = clock()
+            var sock = activeSocket
+            if (sock == null) {
+                if (now >= nextRebindMs) {
+                    val reopened = tryRebind(resolveInterface(), reason = null)
+                    if (reopened != null) {
+                        sock = reopened
+                        initialBurst = 2
+                        sendPacket(announce)
+                        sendPacket(phoneQuery)
+                        now = clock()
+                        lastAnnounceMs = now
+                        lastQueryMs = now
+                        lastIfaceCheckMs = now
+                    } else {
+                        nextRebindMs = now + REBIND_RETRY_MS
+                    }
+                }
+                if (activeSocket == null) {
+                    val sleepMs = (nextRebindMs - clock()).coerceIn(50L, RECV_TIMEOUT_MS.toLong())
+                    try {
+                        Thread.sleep(sleepMs)
+                    } catch (_: InterruptedException) {
+                        if (!running.get()) break
+                    }
+                    continue
+                }
+                sock = activeSocket ?: continue
+            }
+
+            if (now - lastIfaceCheckMs >= IFACE_CHECK_INTERVAL_MS) {
+                lastIfaceCheckMs = now
+                val current = resolveInterface()
+                if (current == null || current.index != sock.interfaceIndex) {
+                    val reason = if (current == null) {
+                        "interface ${sock.interfaceName ?: "?"}#${sock.interfaceIndex} disappeared"
+                    } else {
+                        "interface changed from ${sock.interfaceName ?: "?"}#${sock.interfaceIndex} to ${current.name}#${current.index}"
+                    }
+                    val reopened = tryRebind(current, reason = reason)
+                    if (reopened == null) continue
+                    sock = reopened
+                    initialBurst = 2
+                    lastAnnounceMs = 0L
+                    lastQueryMs = 0L
+                }
+            }
+
+            if (needsBurst) {
+                needsBurst = false
+                initialBurst = 2
+                lastQueryMs = 0L
+            }
+
             val interval = if (initialBurst > 0) 1000L else ANNOUNCE_INTERVAL_MS
             if (now - lastAnnounceMs >= interval) {
-                sendPacket(sock, announce)
+                sendPacket(announce)
                 lastAnnounceMs = now
                 if (initialBurst > 0) initialBurst--
             }
             if (discoveredPhone == null && now - lastQueryMs >= 3_000L) {
-                sendPacket(sock, phoneQuery)
+                sendPacket(phoneQuery)
                 lastQueryMs = now
             }
-            packet.length = buf.size
-            try {
-                sock.receive(packet)
+
+            sock = activeSocket ?: continue
+            val len = try {
+                sock.receive(buf)
             } catch (_: SocketTimeoutException) {
                 continue
-            } catch (_: IOException) {
-                break
+            } catch (_: InterruptedException) {
+                if (!running.get()) break
+                continue
+            } catch (e: IOException) {
+                if (!running.get()) break
+                parkSocket(sock, "receive failed (${e.message})")
+                continue
             }
-            if (packet.length < 12) continue
-            val data = buf.copyOf(packet.length)
-            handleDatagram(data, sock, announce)
+            if (len < 12) continue
+            val data = buf.copyOf(len)
+            val querySock = activeSocket
+            if (querySock == null) {
+                handleDatagram(data)
+            } else if (matchesOrParsesResponse(data)) {
+                sendPacket(announce)
+            }
         }
     }
 
     /** Exposed internally for JVM unit testing without opening a multicast socket. */
     internal fun handleDatagram(data: ByteArray, sock: MulticastSocket? = null, cachedAnnouncement: ByteArray? = null): Boolean {
+        val matched = matchesOrParsesResponse(data)
+        if (matched && sock != null) {
+            val payload = cachedAnnouncement ?: buildAnnouncement(ttlSeconds = DEFAULT_TTL)
+            try {
+                sock.send(DatagramPacket(payload, payload.size, InetSocketAddress(MDNS_GROUP, MDNS_PORT)))
+            } catch (e: Exception) {
+                if (running.get()) AppLog.w("CarPlayWireless: mDNS send failed (${e.message})")
+            }
+        }
+        return matched
+    }
+
+    private fun matchesOrParsesResponse(data: ByteArray): Boolean {
         if (data.size < 12) return false
         val flags = readU16(data, 2)
         val isResponse = (flags and 0x8000) != 0
@@ -159,13 +270,7 @@ class CarPlayMdnsResponder(
             parsePhoneRecords(data)
             return false
         }
-        if (matchesOurQuery(data)) {
-            if (sock != null) {
-                sendPacket(sock, cachedAnnouncement ?: buildAnnouncement(ttlSeconds = DEFAULT_TTL))
-            }
-            return true
-        }
-        return false
+        return matchesOurQuery(data)
     }
 
     /** Builds the mDNS response packet advertising PTR + SRV + TXT + A for this AirPlay receiver. */
@@ -296,11 +401,128 @@ class CarPlayMdnsResponder(
         return out.toByteArray()
     }
 
-    private fun sendPacket(sock: MulticastSocket, bytes: ByteArray) {
+    private fun sendPacket(bytes: ByteArray) {
+        val sock = activeSocket ?: return
         try {
-            sock.send(DatagramPacket(bytes, bytes.size, InetSocketAddress(MDNS_GROUP, MDNS_PORT)))
+            sock.send(bytes)
         } catch (e: Exception) {
-            if (running.get()) AppLog.w("CarPlayWireless: mDNS send failed (${e.message})")
+            if (!running.get()) return
+            val reason = "send failed on ${sock.interfaceName ?: "?"}#${sock.interfaceIndex} (${e.message})"
+            val reopened = tryRebind(resolveInterface(), reason = reason)
+            if (reopened == null) return
+            try {
+                reopened.send(bytes)
+                needsBurst = true
+            } catch (retryErr: Exception) {
+                if (!running.get()) return
+                parkSocket(reopened, "send failed after rebind on ${reopened.interfaceName ?: "?"}#${reopened.interfaceIndex} (${retryErr.message})")
+            }
+        }
+    }
+
+    private fun tryRebind(iface: ResolvedInterface?, reason: String?): MdnsSocket? {
+        val old = synchronized(socketLock) {
+            activeSocket.also { activeSocket = null }
+        }
+        if (old != null) runCatching { old.close() }
+        if (!running.get()) return null
+        if (iface == null) {
+            if (!degraded) {
+                degraded = true
+                val detail = if (reason != null) "$reason; " else ""
+                AppLog.w("CarPlayWireless: mDNS ${detail}interface for ${bindAddress.hostAddress} unavailable; waiting to rebind")
+            }
+            nextRebindMs = clock() + REBIND_RETRY_MS
+            return null
+        }
+        val sock = try {
+            openSocket(iface)
+        } catch (e: Exception) {
+            if (!degraded) {
+                degraded = true
+                AppLog.w("CarPlayWireless: mDNS rebind to ${iface.name} (index=${iface.index}) failed (${e.message}); retrying")
+            }
+            nextRebindMs = clock() + REBIND_RETRY_MS
+            return null
+        }
+        val installed = synchronized(socketLock) {
+            if (closed.get() || !running.get()) {
+                runCatching { sock.close() }
+                false
+            } else {
+                activeSocket = sock
+                true
+            }
+        }
+        if (!installed) return null
+        degraded = false
+        nextRebindMs = 0L
+        val detail = if (reason != null) " ($reason)" else ""
+        AppLog.i("CarPlayWireless: mDNS rebound to ${iface.name} (index=${iface.index}, addr=${bindAddress.hostAddress})$detail")
+        return sock
+    }
+
+    private fun parkSocket(sock: MdnsSocket, reason: String) {
+        val removed = synchronized(socketLock) {
+            if (activeSocket === sock) {
+                activeSocket = null
+                true
+            } else {
+                false
+            }
+        }
+        if (removed) runCatching { sock.close() }
+        if (!degraded) {
+            degraded = true
+            AppLog.w("CarPlayWireless: mDNS $reason; waiting to rebind")
+        }
+        nextRebindMs = clock() + REBIND_RETRY_MS
+    }
+
+    private fun resolveBindInterface(): ResolvedInterface? {
+        val iface = runCatching { NetworkInterface.getByInetAddress(bindAddress) }.getOrNull() ?: return null
+        val isUp = runCatching { iface.isUp }.getOrDefault(false)
+        if (!isUp) return null
+        return ResolvedInterface(iface.name, iface.index, iface)
+    }
+
+    private fun openMulticastSocket(iface: ResolvedInterface): MdnsSocket {
+        val native = iface.native ?: NetworkInterface.getByInetAddress(bindAddress)
+            ?: throw IOException("No such device (${iface.name})")
+        val sock = MulticastSocket(null)
+        try {
+            sock.reuseAddress = true
+            sock.bind(InetSocketAddress(MDNS_PORT))
+            sock.soTimeout = RECV_TIMEOUT_MS
+            sock.timeToLive = 255
+            sock.networkInterface = native
+            try {
+                sock.joinGroup(InetSocketAddress(MDNS_GROUP, MDNS_PORT), native)
+            } catch (e: Exception) {
+                AppLog.w("CarPlayWireless: mDNS joinGroup failed on ${iface.name} (index=${iface.index}): ${e.message}")
+            }
+        } catch (e: Exception) {
+            runCatching { sock.close() }
+            throw e
+        }
+        return object : MdnsSocket {
+            override val interfaceName: String = iface.name
+            override val interfaceIndex: Int = iface.index
+            private val packet = DatagramPacket(ByteArray(0), 0)
+
+            override fun send(bytes: ByteArray) {
+                sock.send(DatagramPacket(bytes, bytes.size, InetSocketAddress(MDNS_GROUP, MDNS_PORT)))
+            }
+
+            override fun receive(buf: ByteArray): Int {
+                packet.setData(buf, 0, buf.size)
+                sock.receive(packet)
+                return packet.length
+            }
+
+            override fun close() {
+                sock.close()
+            }
         }
     }
 
@@ -312,6 +534,8 @@ class CarPlayMdnsResponder(
         private const val DEFAULT_TTL = 120
         private const val RECV_TIMEOUT_MS = 500
         private const val ANNOUNCE_INTERVAL_MS = 10_000L
+        private const val IFACE_CHECK_INTERVAL_MS = 2_000L
+        private const val REBIND_RETRY_MS = 1_500L
 
         private const val TYPE_A = 1
         private const val TYPE_PTR = 12

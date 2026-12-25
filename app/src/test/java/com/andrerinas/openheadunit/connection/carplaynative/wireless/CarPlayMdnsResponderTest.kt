@@ -3,8 +3,17 @@ package com.andrerinas.openheadunit.connection.carplaynative.wireless
 import com.andrerinas.openheadunit.connection.carplaynative.iap2.Iap2Csm
 import com.andrerinas.openheadunit.connection.carplaynative.iap2.Iap2Messages
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.SocketTimeoutException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -148,6 +157,207 @@ class CarPlayMdnsResponderTest {
         assertEquals(36, Iap2Csm.readU8(group1.first { it.id == 2 }.payload))
         assertEquals("192.168.43.1", group1.first { it.id == 3 }.payload.toString(Charsets.UTF_8).trimEnd('\u0000'))
         assertEquals(2, Iap2Csm.readU8(group1.first { it.id == 4 }.payload))
+    }
+
+    @Test fun rebindsToNewInterfaceIndexAndRetriesOnEnodev() {
+        val currentIface = AtomicReference<CarPlayMdnsResponder.ResolvedInterface?>(
+            CarPlayMdnsResponder.ResolvedInterface("p2p0", 9),
+        )
+        val openedIndexes = CopyOnWriteArrayList<Int>()
+        val closedIndexes = CopyOnWriteArrayList<Int>()
+        val sentOnNew = CountDownLatch(2)
+        val failFirstSocket = AtomicBoolean(false)
+        val responder = CarPlayMdnsResponder(config, ip)
+        responder.resolveInterface = { currentIface.get() }
+        responder.openSocket = { iface ->
+            openedIndexes += iface.index
+            FakeMdnsSocket(
+                iface = iface,
+                onSend = {
+                    if (iface.index == 9 && failFirstSocket.get()) {
+                        throw IOException("No such device")
+                    }
+                    if (iface.index == 11) {
+                        sentOnNew.countDown()
+                    }
+                },
+                onClose = { closedIndexes += iface.index },
+            )
+        }
+
+        responder.start()
+        try {
+            currentIface.set(CarPlayMdnsResponder.ResolvedInterface("p2p0", 11))
+            failFirstSocket.set(true)
+            assertTrue("expected responder to rebind to p2p0#11 and send", sentOnNew.await(4, TimeUnit.SECONDS))
+            assertEquals(listOf(9, 11), openedIndexes)
+            assertTrue("expected old socket #9 to be closed", closedIndexes.contains(9))
+        } finally {
+            responder.close()
+        }
+    }
+
+    @Test fun parksWhenInterfaceMissingAtStartAndBindsWhenItAppears() {
+        val currentIface = AtomicReference<CarPlayMdnsResponder.ResolvedInterface?>(null)
+        val clockMs = AtomicLong(1_000L)
+        val openedIndexes = CopyOnWriteArrayList<Int>()
+        val sentAfterBind = CountDownLatch(2)
+        val responder = CarPlayMdnsResponder(config, ip)
+        responder.clock = { clockMs.get() }
+        responder.resolveInterface = { currentIface.get() }
+        responder.openSocket = { iface ->
+            openedIndexes += iface.index
+            FakeMdnsSocket(
+                iface = iface,
+                onSend = { sentAfterBind.countDown() },
+            )
+        }
+
+        responder.start()
+        try {
+            assertTrue(openedIndexes.isEmpty())
+            currentIface.set(CarPlayMdnsResponder.ResolvedInterface("p2p0", 15))
+            clockMs.addAndGet(2_000L)
+            assertTrue("expected responder to bind once p2p0 appeared", sentAfterBind.await(3, TimeUnit.SECONDS))
+            assertEquals(listOf(15), openedIndexes)
+        } finally {
+            responder.close()
+        }
+    }
+
+    @Test fun survivesInterfaceDisappearanceAndReceiveError() {
+        val currentIface = AtomicReference<CarPlayMdnsResponder.ResolvedInterface?>(
+            CarPlayMdnsResponder.ResolvedInterface("p2p0", 9),
+        )
+        val clockMs = AtomicLong(10_000L)
+        val openedIndexes = CopyOnWriteArrayList<Int>()
+        val failReceive = AtomicBoolean(false)
+        val initialSend = CountDownLatch(1)
+        val recoveredSend = CountDownLatch(1)
+        val responder = CarPlayMdnsResponder(config, ip)
+        responder.clock = { clockMs.get() }
+        responder.resolveInterface = { currentIface.get() }
+        responder.openSocket = { iface ->
+            openedIndexes += iface.index
+            FakeMdnsSocket(
+                iface = iface,
+                onSend = {
+                    if (iface.index == 9) initialSend.countDown()
+                    if (iface.index == 12) recoveredSend.countDown()
+                },
+                onReceive = {
+                    if (iface.index == 9 && failReceive.get()) {
+                        throw IOException("Network is down")
+                    }
+                    Thread.sleep(25)
+                    throw SocketTimeoutException("timeout")
+                },
+            )
+        }
+
+        responder.start()
+        try {
+            assertTrue(initialSend.await(2, TimeUnit.SECONDS))
+            currentIface.set(null)
+            failReceive.set(true)
+            Thread.sleep(80)
+            currentIface.set(CarPlayMdnsResponder.ResolvedInterface("p2p0", 12))
+            clockMs.addAndGet(2_000L)
+            assertTrue("expected responder to recover onto p2p0#12 after receive error", recoveredSend.await(3, TimeUnit.SECONDS))
+            assertEquals(listOf(9, 12), openedIndexes)
+        } finally {
+            responder.close()
+        }
+    }
+
+    @Test fun proactivelyRebindsWhenInterfaceIndexChanges() {
+        val currentIface = AtomicReference<CarPlayMdnsResponder.ResolvedInterface?>(
+            CarPlayMdnsResponder.ResolvedInterface("p2p0", 9),
+        )
+        val clockMs = AtomicLong(5_000L)
+        val sendsOnNew = AtomicInteger(0)
+        val rebound = CountDownLatch(1)
+        val initialSent = CountDownLatch(1)
+        val responder = CarPlayMdnsResponder(config, ip)
+        responder.clock = { clockMs.get() }
+        responder.resolveInterface = { currentIface.get() }
+        responder.openSocket = { iface ->
+            FakeMdnsSocket(
+                iface = iface,
+                onSend = {
+                    if (iface.index == 9) initialSent.countDown()
+                    if (iface.index == 10 && sendsOnNew.incrementAndGet() >= 1) rebound.countDown()
+                },
+            )
+        }
+
+        responder.start()
+        try {
+            assertTrue(initialSent.await(2, TimeUnit.SECONDS))
+            currentIface.set(CarPlayMdnsResponder.ResolvedInterface("p2p0", 10))
+            clockMs.addAndGet(2_500L)
+            assertTrue("expected proactive rebind to p2p0#10", rebound.await(3, TimeUnit.SECONDS))
+        } finally {
+            responder.close()
+        }
+    }
+
+    @Test fun parksAndRecoversWhenInitialOpenThrows() {
+        val currentIface = AtomicReference<CarPlayMdnsResponder.ResolvedInterface?>(
+            CarPlayMdnsResponder.ResolvedInterface("p2p0", 9),
+        )
+        val clockMs = AtomicLong(1_000L)
+        val attempts = AtomicInteger(0)
+        val recoveredSend = CountDownLatch(1)
+        val responder = CarPlayMdnsResponder(config, ip)
+        responder.clock = { clockMs.get() }
+        responder.resolveInterface = { currentIface.get() }
+        responder.openSocket = { iface ->
+            if (attempts.incrementAndGet() == 1) {
+                throw IOException("No such device")
+            }
+            FakeMdnsSocket(
+                iface = iface,
+                onSend = { recoveredSend.countDown() },
+            )
+        }
+
+        responder.start()
+        try {
+            clockMs.addAndGet(2_000L)
+            assertTrue("expected responder to recover after initial open failure", recoveredSend.await(3, TimeUnit.SECONDS))
+            assertTrue(attempts.get() >= 2)
+        } finally {
+            responder.close()
+        }
+    }
+
+    private class FakeMdnsSocket(
+        iface: CarPlayMdnsResponder.ResolvedInterface,
+        private val onSend: (ByteArray) -> Unit = {},
+        private val onReceive: () -> Int = {
+            Thread.sleep(25)
+            throw SocketTimeoutException("timeout")
+        },
+        private val onClose: () -> Unit = {},
+    ) : CarPlayMdnsResponder.MdnsSocket {
+        override val interfaceName: String = iface.name
+        override val interfaceIndex: Int = iface.index
+        private val closed = AtomicBoolean(false)
+
+        override fun send(bytes: ByteArray) {
+            if (closed.get()) throw IOException("Socket closed")
+            onSend(bytes)
+        }
+
+        override fun receive(buf: ByteArray): Int {
+            if (closed.get()) throw IOException("Socket closed")
+            return onReceive()
+        }
+
+        override fun close() {
+            if (closed.compareAndSet(false, true)) onClose()
+        }
     }
 
     private fun buildQuery(name: String): ByteArray {

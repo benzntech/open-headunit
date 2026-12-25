@@ -2,6 +2,7 @@ package com.andrerinas.openheadunit.connection.carplaynative.airplay
 
 import com.andrerinas.openheadunit.connection.carplaybox.BoxAudioSink
 import com.andrerinas.openheadunit.connection.carplaybox.BoxVideoSink
+import com.andrerinas.openheadunit.connection.carplaybox.PcmFrameAligner
 import com.andrerinas.openheadunit.connection.carplaynative.net.AirPlaySocketFactory
 import com.andrerinas.openheadunit.connection.carplaynative.net.AirPlayTcpListener
 import com.andrerinas.openheadunit.connection.carplaynative.net.AirPlayTcpStream
@@ -188,6 +189,12 @@ internal class AudioReceiver(
 
     private fun receive(socket: AirPlayUdpEndpoint) {
         val sinkFormat = format.sinkFormat
+        // Frame LPCM before byte-swapping so an odd carry byte pairs with the next packet's first byte.
+        val pcmAligner = if (format.codec == AirPlayAudioRouting.Codec.LPCM && sinkFormat != null && sinkFormat.channels > 0) {
+            PcmFrameAligner(sinkFormat.channels * 2)
+        } else {
+            null
+        }
         val buffer = ByteArray(DATAGRAM_BYTES)
         while (true) {
             val packet = try { socket.receive(buffer) } catch (_: IOException) { return }
@@ -204,12 +211,14 @@ internal class AudioReceiver(
                         AppLog.i("CarPlayNative: audio $streamType $audioType ${sinkFormat.sampleRate}Hz/${sinkFormat.channels}$codecTag")
                         sink.configure(channel, sinkFormat)
                     }
-                    val bytes = if (format.codec == AirPlayAudioRouting.Codec.LPCM) {
-                        AudioPacketOpener.swapS16InPlace(opened.payload)
+                    if (pcmAligner != null) {
+                        pcmAligner.align(opened.payload, 0, opened.payload.size) { out, outOff, outLen ->
+                            AudioPacketOpener.swapS16InPlace(out, outOff, outLen)
+                            sink.write(channel, out, outOff, outLen)
+                        }
                     } else {
-                        opened.payload
+                        sink.write(channel, opened.payload, 0, opened.payload.size)
                     }
-                    sink.write(channel, bytes, 0, bytes.size)
                 }
                 is AudioPacketOpener.Result.AuthFailed -> if (opened.first) AppLog.w("CarPlayNative: an audio packet failed its tag; dropped")
                 AudioPacketOpener.Result.TooShort -> Unit

@@ -151,6 +151,56 @@ class AndroidBoxAudioFocus(context: Context) : BoxAudioFocus {
     }
 }
 
+/**
+ * Buffers trailing partial PCM sample frames across calls so downstream sinks only receive
+ * whole frames (multiples of [bytesPerFrame]). Zero-copy when aligned with no carry.
+ */
+class PcmFrameAligner(val bytesPerFrame: Int) {
+    private val pending = ByteArray(bytesPerFrame.coerceAtLeast(1))
+    private var pendingLen = 0
+    private var scratch = ByteArray(0)
+
+    init {
+        require(bytesPerFrame > 0) { "bytesPerFrame must be positive" }
+    }
+
+    fun reset() {
+        pendingLen = 0
+    }
+
+    fun align(buf: ByteArray, off: Int, len: Int, emit: (ByteArray, Int, Int) -> Unit) {
+        require(off >= 0 && len >= 0 && off <= buf.size - len) { "Invalid PCM chunk bounds" }
+        if (len == 0) return
+        if (pendingLen == 0) {
+            val rem = len % bytesPerFrame
+            if (rem == 0) {
+                emit(buf, off, len)
+                return
+            }
+            val alignedLen = len - rem
+            System.arraycopy(buf, off + alignedLen, pending, 0, rem)
+            pendingLen = rem
+            if (alignedLen > 0) emit(buf, off, alignedLen)
+            return
+        }
+        val total = pendingLen + len
+        if (total < bytesPerFrame) {
+            System.arraycopy(buf, off, pending, pendingLen, len)
+            pendingLen = total
+            return
+        }
+        val rem = total % bytesPerFrame
+        val alignedLen = total - rem
+        val takeFromBuf = alignedLen - pendingLen
+        if (scratch.size < alignedLen) scratch = ByteArray(alignedLen)
+        System.arraycopy(pending, 0, scratch, 0, pendingLen)
+        System.arraycopy(buf, off, scratch, pendingLen, takeFromBuf)
+        if (rem > 0) System.arraycopy(buf, off + takeFromBuf, pending, 0, rem)
+        pendingLen = rem
+        emit(scratch, 0, alignedLen)
+    }
+}
+
 class AudioDecoderBoxSink(
     private val audioDecoder: AudioDecoder,
     private val settings: Settings,
@@ -158,6 +208,8 @@ class AudioDecoderBoxSink(
 ) : BoxAudioSink {
 
     private var session: AudioDecoder.PlaybackSession? = null
+    private val frameLock = Any()
+    private val pcmFramers = HashMap<Int, PcmFrameAligner>()
 
     override fun open() {
         if (!settings.enableAudioSink) return
@@ -167,6 +219,10 @@ class AudioDecoderBoxSink(
     override fun configure(channel: Int, format: CarPlayBoxAudioFormat.Format) {
         if (!settings.enableAudioSink) return
         val s = session ?: return
+        synchronized(frameLock) {
+            if (format.isAac || format.channels <= 0) pcmFramers.remove(channel)
+            else pcmFramers[channel] = PcmFrameAligner(format.channels * 2)
+        }
         // Car usages replace the stream choices; see AudioRoutingPolicy. Null keeps the streams.
         val carUsage = if (settings.usesCarAudioUsages) AudioRoutingPolicy.carOutput(channel) else null
         val stream = carUsage?.legacyStream ?: AudioConfigs.stream(channel, settings)
@@ -194,12 +250,22 @@ class AudioDecoderBoxSink(
     }
 
     override fun write(channel: Int, buf: ByteArray, off: Int, len: Int) {
-        if (!settings.enableAudioSink) return
+        if (!settings.enableAudioSink || len == 0) return
         val s = session ?: return
-        audioDecoder.decode(channel, buf, off, len, s)
+        val aligner = synchronized(frameLock) { pcmFramers[channel] }
+        if (aligner == null) {
+            audioDecoder.decode(channel, buf, off, len, s)
+            return
+        }
+        synchronized(aligner) {
+            aligner.align(buf, off, len) { out, outOff, outLen ->
+                audioDecoder.decode(channel, out, outOff, outLen, s)
+            }
+        }
     }
 
     override fun close() {
+        synchronized(frameLock) { pcmFramers.clear() }
         session?.let { audioDecoder.closeSession(it) }
         session = null
         focus.abandon()

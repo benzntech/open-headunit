@@ -192,11 +192,11 @@ class AirPlayServerTest {
         )
         assertEquals(2, answer.size)
         s.phone.sendAudio(answer[0]["dataPort"]!!.asLong!!.toInt(), 11, byteArrayOf(1, 2, 3, 4))
-        s.phone.sendAudio(answer[1]["dataPort"]!!.asLong!!.toInt(), 12, byteArrayOf(5, 6), sequence = 1)
+        s.phone.sendAudio(answer[1]["dataPort"]!!.asLong!!.toInt(), 12, byteArrayOf(5, 6, 7, 8), sequence = 1)
         assertTrue(awaitTrue { audio.written.size == 2 })
         val byChannel = audio.written.associate { it.first to it.second.toList() }
         assertEquals(listOf<Byte>(2, 1, 4, 3), byChannel[Channel.ID_AUD])
-        assertEquals(listOf<Byte>(6, 5), byChannel[Channel.ID_AU1])
+        assertEquals(listOf<Byte>(6, 5, 8, 7), byChannel[Channel.ID_AU1])
         assertEquals(setOf(Channel.ID_AUD, Channel.ID_AU1), audio.configured.map { it.first }.toSet())
         assertEquals(CarPlayBoxAudioFormat.Format(48_000, 2), audio.configured.first().second)
         assertEquals(1, log.count("audio 100 alert 48000Hz/2"))
