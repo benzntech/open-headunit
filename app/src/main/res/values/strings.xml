@@ -1802,6 +1802,8 @@
     <string name="carplay_native_wireless_listening">Wireless: listening</string>
     <string name="carplay_native_wireless_connected">Wireless: connected</string>
     <string name="carplay_native_wireless_bt_mac_hint">Wireless: Bluetooth MAC hidden by Android — set Bluetooth Address under Wireless Connection</string>
+    <string name="carplay_location_permission_required">Precise Location permission is required for Wireless CarPlay over Wi-Fi Direct.</string>
+    <string name="carplay_wireless_start_failed">Could not start Wireless CarPlay. Check Location permission and Wi-Fi.</string>
     <string name="category_carplay">Apple CarPlay</string>
     <string name="projection_platform">Projection platform</string>
     <string name="projection_platform_help">Choose whether you use Android Auto, Apple CarPlay, or both. Settings and background listeners for the unused platform are hidden.</string>

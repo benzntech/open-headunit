@@ -136,4 +136,23 @@ object CarPlayWirelessLinkPolicy {
      */
     fun shouldRemoveP2pGroupOnStop(ownsP2pGroup: Boolean, nativeWifiDirectActive: Boolean): Boolean =
         ownsP2pGroup && !nativeWifiDirectActive
+
+    /**
+     * Whether an existing Wi-Fi Direct group should be removed before creating a fresh Group Owner
+     * AP (mirroring DiPlay's Reset CarPlay Wi-Fi cleanup). Leaves a healthy group untouched when
+     * Native AA is actively sharing Wi-Fi Direct, unless [forceReset] is requested.
+     */
+    fun shouldRemoveStaleP2pGroup(
+        hasExistingGroup: Boolean,
+        hasUsableGroup: Boolean,
+        nativeWifiDirectActive: Boolean,
+        forceReset: Boolean = false,
+    ): Boolean = hasExistingGroup && (forceReset || !hasUsableGroup || !nativeWifiDirectActive)
+
+    /**
+     * Android 6.0+ (API 23+) requires precise Location (`ACCESS_FINE_LOCATION`) for Wi-Fi Direct
+     * P2P group management and credential queries.
+     */
+    fun requiresPreciseLocation(sdkInt: Int, link: CarPlayWirelessLink): Boolean =
+        sdkInt >= 23 && link == CarPlayWirelessLink.WIFI_DIRECT
 }

@@ -361,6 +361,18 @@ class SettingsFragment : Fragment() {
         }
     }
 
+    private val carPlayLocationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        val fineGranted = results[android.Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessManager.hasPreciseLocationPermission(requireContext())
+        if (fineGranted) {
+            restartCarPlayWireless()
+        } else {
+            ToastUtils.showToast(requireContext(), R.string.carplay_location_permission_required, Toast.LENGTH_LONG, force = true)
+        }
+    }
+
     // VpnControl.consentIntent() needs an Activity the first time and returns null forever
     // afterwards, so this dialog is the one moment a Fragment has to be involved. AapService can
     // start the VPN with no Activity once this has run. On the Play Store flavor the toggle that
@@ -4122,7 +4134,22 @@ class SettingsFragment : Fragment() {
         val svc = AapService.instance ?: return
         val manager = svc.carPlayWirelessManagerIfMade ?: return
         manager.close()
-        if (settings.showsCarPlay() && settings.showsWifi() && CarPlayNativeWiring.enabled(requireContext())) {
+        val ctx = requireContext()
+        if (settings.showsCarPlay() && settings.showsWifi() && CarPlayNativeWiring.enabled(ctx)) {
+            if (com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessLinkPolicy.requiresPreciseLocation(
+                    Build.VERSION.SDK_INT,
+                    settings.carPlayWirelessLink,
+                ) &&
+                !com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessManager.hasPreciseLocationPermission(ctx)
+            ) {
+                carPlayLocationPermissionLauncher.launch(
+                    arrayOf(
+                        android.Manifest.permission.ACCESS_FINE_LOCATION,
+                        android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                    ),
+                )
+                return
+            }
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { manager.start() }
         }
     }

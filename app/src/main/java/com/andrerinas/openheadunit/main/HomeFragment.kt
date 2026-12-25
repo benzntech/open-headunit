@@ -117,6 +117,42 @@ class HomeFragment : Fragment() {
         }
     }
 
+    private var pendingCarPlayStart: (() -> Unit)? = null
+    private val carPlayLocationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        val pending = pendingCarPlayStart
+        pendingCarPlayStart = null
+        val fineGranted = results[android.Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessManager.hasPreciseLocationPermission(requireContext())
+        if (fineGranted) {
+            pending?.invoke()
+        } else {
+            ToastUtils.showToast(requireContext(), R.string.carplay_location_permission_required, Toast.LENGTH_LONG, force = true)
+        }
+    }
+
+    private fun ensureCarPlayLocationThen(onReady: () -> Unit) {
+        val ctx = requireContext()
+        val link = App.provide(ctx).settings.carPlayWirelessLink
+        if (!com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessLinkPolicy.requiresPreciseLocation(
+                android.os.Build.VERSION.SDK_INT,
+                link,
+            ) ||
+            com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessManager.hasPreciseLocationPermission(ctx)
+        ) {
+            onReady()
+            return
+        }
+        pendingCarPlayStart = onReady
+        carPlayLocationPermissionLauncher.launch(
+            arrayOf(
+                android.Manifest.permission.ACCESS_FINE_LOCATION,
+                android.Manifest.permission.ACCESS_COARSE_LOCATION,
+            ),
+        )
+    }
+
     private val mainViewModel: MainViewModel by activityViewModels()
 
     private lateinit var selfModeTile: View
@@ -1919,19 +1955,21 @@ class HomeFragment : Fragment() {
                 startActivity(Intent(ctx, SettingsActivity::class.java))
                 return
             }
-            val svc = AapService.instance
-            if (svc != null) {
-                viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-                    val started = svc.carPlayWirelessManager?.start() == true
-                    withContext(Dispatchers.Main) {
-                        if (isAdded) {
-                            ToastUtils.showToast(
-                                ctx,
-                                if (started) R.string.home_subtitle_carplay_listening else R.string.carplay_native_status,
-                                Toast.LENGTH_SHORT,
-                                force = true,
-                            )
-                            renderHome()
+            ensureCarPlayLocationThen {
+                val svc = AapService.instance
+                if (svc != null) {
+                    viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+                        val started = svc.carPlayWirelessManager?.start() == true
+                        withContext(Dispatchers.Main) {
+                            if (isAdded) {
+                                ToastUtils.showToast(
+                                    requireContext(),
+                                    if (started) R.string.home_subtitle_carplay_listening else R.string.carplay_wireless_start_failed,
+                                    Toast.LENGTH_SHORT,
+                                    force = true,
+                                )
+                                renderHome()
+                            }
                         }
                     }
                 }
@@ -1983,12 +2021,15 @@ class HomeFragment : Fragment() {
             return
         }
         if (AapService.instance == null) {
-            ContextCompat.startForegroundService(
-                ctx,
-                Intent(ctx, AapService::class.java).setAction(AapService.ACTION_CARPLAY_BT_AUTO_START),
-            )
-            ToastUtils.showToast(ctx, R.string.home_subtitle_carplay_listening, Toast.LENGTH_SHORT, force = true)
-            renderHome()
+            ensureCarPlayLocationThen {
+                val context = requireContext()
+                ContextCompat.startForegroundService(
+                    context,
+                    Intent(context, AapService::class.java).setAction(AapService.ACTION_CARPLAY_BT_AUTO_START),
+                )
+                ToastUtils.showToast(context, R.string.home_subtitle_carplay_listening, Toast.LENGTH_SHORT, force = true)
+                renderHome()
+            }
             return
         }
         handleCarPlayOnlyAction(wireless = true)
@@ -3214,25 +3255,27 @@ class HomeFragment : Fragment() {
     }
 
     private fun connectToCarPlayDevice(mac: String, name: String) {
-        val ctx = requireContext()
-        AppLog.i("HomeFragment: Connecting to Wireless CarPlay device: $name ($mac)")
-        (requireActivity() as? MainActivity)?.beginAutoConnect(
-            "Wireless CarPlay: $name",
-            MainActivity.ConnectionUiMode.PILL_THEN_OVERLAY,
-            getString(R.string.connecting_driver_carplay, name),
-        )
-        // Keep Android Auto quiet while the chosen iPhone connects (do not defer CarPlay itself).
-        ContextCompat.startForegroundService(
-            ctx,
-            Intent(ctx, AapService::class.java).apply {
-                action = AapService.ACTION_NATIVE_AA_CANCEL_POKE
-                putExtra(AapService.EXTRA_DEFER_CARPLAY, false)
-            },
-        )
-        val svc = AapService.instance
-        if (svc != null) {
-            viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-                svc.carPlayWirelessManager?.connectToPhone(mac)
+        ensureCarPlayLocationThen {
+            val ctx = requireContext()
+            AppLog.i("HomeFragment: Connecting to Wireless CarPlay device: $name ($mac)")
+            (requireActivity() as? MainActivity)?.beginAutoConnect(
+                "Wireless CarPlay: $name",
+                MainActivity.ConnectionUiMode.PILL_THEN_OVERLAY,
+                getString(R.string.connecting_driver_carplay, name),
+            )
+            // Keep Android Auto quiet while the chosen iPhone connects (do not defer CarPlay itself).
+            ContextCompat.startForegroundService(
+                ctx,
+                Intent(ctx, AapService::class.java).apply {
+                    action = AapService.ACTION_NATIVE_AA_CANCEL_POKE
+                    putExtra(AapService.EXTRA_DEFER_CARPLAY, false)
+                },
+            )
+            val svc = AapService.instance
+            if (svc != null) {
+                viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+                    svc.carPlayWirelessManager?.connectToPhone(mac)
+                }
             }
         }
     }

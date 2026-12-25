@@ -173,4 +173,22 @@ class CarPlayWirelessLinkPolicyTest {
         assertFalse(CarPlayWirelessLinkPolicy.shouldRemoveP2pGroupOnStop(ownsP2pGroup = true, nativeWifiDirectActive = true))
         assertFalse(CarPlayWirelessLinkPolicy.shouldRemoveP2pGroupOnStop(ownsP2pGroup = false, nativeWifiDirectActive = true))
     }
+
+    @Test
+    fun `CarPlay removes stale P2P groups before creating unless Native AA shares a usable group`() {
+        assertFalse(CarPlayWirelessLinkPolicy.shouldRemoveStaleP2pGroup(hasExistingGroup = false, hasUsableGroup = false, nativeWifiDirectActive = false))
+        assertTrue(CarPlayWirelessLinkPolicy.shouldRemoveStaleP2pGroup(hasExistingGroup = true, hasUsableGroup = true, nativeWifiDirectActive = false))
+        assertTrue(CarPlayWirelessLinkPolicy.shouldRemoveStaleP2pGroup(hasExistingGroup = true, hasUsableGroup = false, nativeWifiDirectActive = true))
+        assertFalse(CarPlayWirelessLinkPolicy.shouldRemoveStaleP2pGroup(hasExistingGroup = true, hasUsableGroup = true, nativeWifiDirectActive = true))
+        assertTrue(CarPlayWirelessLinkPolicy.shouldRemoveStaleP2pGroup(hasExistingGroup = true, hasUsableGroup = true, nativeWifiDirectActive = true, forceReset = true))
+    }
+
+    @Test
+    fun `Wi-Fi Direct requires precise Location on API 23 and newer`() {
+        assertFalse(CarPlayWirelessLinkPolicy.requiresPreciseLocation(22, CarPlayWirelessLink.WIFI_DIRECT))
+        assertTrue(CarPlayWirelessLinkPolicy.requiresPreciseLocation(23, CarPlayWirelessLink.WIFI_DIRECT))
+        assertTrue(CarPlayWirelessLinkPolicy.requiresPreciseLocation(24, CarPlayWirelessLink.WIFI_DIRECT))
+        assertFalse(CarPlayWirelessLinkPolicy.requiresPreciseLocation(24, CarPlayWirelessLink.NAMED_NETWORK))
+        assertFalse(CarPlayWirelessLinkPolicy.requiresPreciseLocation(24, CarPlayWirelessLink.EXISTING_WIFI))
+    }
 }

@@ -195,9 +195,16 @@ class CarPlayWirelessManager(
             running.set(false)
             return false
         }
+        val config = link()
+        if (CarPlayWirelessLinkPolicy.requiresPreciseLocation(Build.VERSION.SDK_INT, config.link) &&
+            !hasPreciseLocationPermission(appContext)
+        ) {
+            AppLog.w("CarPlayWireless: not started (precise Location permission ACCESS_FINE_LOCATION required for Wi-Fi Direct)")
+            running.set(false)
+            return false
+        }
         stoppedByUser = false
         val startedAt = generation.get()
-        val config = link()
         activeConfig = config
         val wifi = if (config.link == CarPlayWirelessLink.WIFI_DIRECT) {
             startLocalHotspotIfSupported()
@@ -454,16 +461,32 @@ class CarPlayWirelessManager(
     /**
      * Re-creates (or re-reads) the Wi-Fi Direct AP if the P2P group was torn down or recreated
      * externally (for example by Native AA or when the Settings screen stopped the wireless stack)
-     * while [CarPlayWirelessManager] stayed armed.
+     * while [CarPlayWirelessManager] stayed armed. Removes any stale group before recreating when
+     * Native AA is not sharing Wi-Fi Direct.
      */
     private fun ensureWifiDirectApReady() {
         if (resolveWifiNetwork() != null) return
-        if (refreshExistingP2pGroup() && resolveWifiNetwork() != null) return
-        AppLog.i("CarPlayWireless: Wi-Fi Direct AP missing (ssid='${hotspotSsid ?: "none"}', wpa=${!hotspotPassphrase.isNullOrEmpty()}); ensuring P2P group before dialing")
+        if (nativeWifiDirectActive() && refreshExistingP2pGroup() && resolveWifiNetwork() != null) return
+        AppLog.i("CarPlayWireless: Wi-Fi Direct AP missing or stale (ssid='${hotspotSsid ?: "none"}', wpa=${!hotspotPassphrase.isNullOrEmpty()}); resetting P2P group before dialing")
         hotspotSsid = null
         hotspotPassphrase = null
-        startLocalHotspotIfSupported()
+        startLocalHotspotIfSupported(forceReset = !nativeWifiDirectActive())
         waitForWifiNetwork()
+    }
+
+    /**
+     * Removes any stale Wi-Fi Direct group and creates a fresh Group Owner AP on `p2p0`
+     * (mirroring DiPlay's Reset CarPlay Wi-Fi). Must be called off the main thread.
+     */
+    fun resetWifiDirectGroup(): Boolean {
+        if (!hasPreciseLocationPermission(appContext)) {
+            AppLog.w("CarPlayWireless: cannot reset Wi-Fi Direct group (ACCESS_FINE_LOCATION not granted)")
+            return false
+        }
+        hotspotSsid = null
+        hotspotPassphrase = null
+        startLocalHotspotIfSupported(forceReset = true)
+        return waitForWifiNetwork() != null
     }
 
     @SuppressLint("MissingPermission")
@@ -500,25 +523,113 @@ class CarPlayWirelessManager(
         return found
     }
 
+    private fun listActiveIpv4Interfaces(): List<CarPlayWirelessLinkPolicy.Interface> {
+        val ifaces = runCatching { NetworkInterface.getNetworkInterfaces()?.toList() }.getOrNull() ?: return emptyList()
+        return ifaces
+            .filter { runCatching { it.isUp && !it.isLoopback && !it.isVirtual }.getOrDefault(false) }
+            .mapNotNull { iface ->
+                iface.inetAddresses.toList()
+                    .filterIsInstance<Inet4Address>()
+                    .firstOrNull { !it.isLoopbackAddress }
+                    ?.hostAddress
+                    ?.let { CarPlayWirelessLinkPolicy.Interface(iface.name, it) }
+            }
+    }
+
+    private fun hasActiveP2pInterface(): Boolean =
+        listActiveIpv4Interfaces().any { it.name.lowercase(Locale.ROOT).startsWith("p2p") }
+
     @SuppressLint("MissingPermission")
-    private fun startLocalHotspotIfSupported() {
+    private fun removeGroupAndWait(mgr: WifiP2pManager, ch: WifiP2pManager.Channel) {
+        val removeLatch = java.util.concurrent.CountDownLatch(1)
+        try {
+            mgr.removeGroup(
+                ch,
+                object : WifiP2pManager.ActionListener {
+                    override fun onSuccess() {
+                        AppLog.i("CarPlayWireless: removed stale Wi-Fi Direct group")
+                        removeLatch.countDown()
+                    }
+
+                    override fun onFailure(reason: Int) {
+                        AppLog.i("CarPlayWireless: removeGroup before create finished with reason=$reason")
+                        removeLatch.countDown()
+                    }
+                },
+            )
+            removeLatch.await(3, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (e: Exception) {
+            AppLog.w("CarPlayWireless: removeGroup failed (${e.javaClass.simpleName}: ${e.message})")
+        }
+        try { Thread.sleep(250) } catch (_: InterruptedException) { }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startLocalHotspotIfSupported(forceReset: Boolean = false) {
         hotspotSsid = null
         hotspotPassphrase = null
         val (mgr, ch) = ensureP2pHandle() ?: return
 
+        val shareWithNative = nativeWifiDirectActive() && !forceReset
         // When Native AA is already managing Wi-Fi Direct, wait for its group instead of calling
         // createGroup() concurrently (which causes BUSY + removeGroup() thrashing between the two).
-        if (nativeWifiDirectActive()) {
+        if (shareWithNative) {
             AppLog.i("CarPlayWireless: Native AA manages Wi-Fi Direct; waiting for shared P2P group")
             repeat(20) {
                 if (!running.get()) return
-                if (refreshExistingP2pGroup()) {
+                if (refreshExistingP2pGroup() && resolveWifiNetwork() != null) {
                     ownsP2pGroup = false
                     return
                 }
                 try { Thread.sleep(300) } catch (_: InterruptedException) { return }
             }
-            AppLog.i("CarPlayWireless: shared Wi-Fi Direct group not ready after wait; creating group directly")
+            AppLog.i("CarPlayWireless: shared Wi-Fi Direct group not ready after wait; resetting any stale group and creating directly")
+        }
+
+        val probeLatch = java.util.concurrent.CountDownLatch(1)
+        var existingSsid: String? = null
+        var existingPassphrase: String? = null
+        var hasExisting = false
+        try {
+            mgr.requestGroupInfo(ch) { existing ->
+                if (existing != null) {
+                    hasExisting = true
+                    existingSsid = existing.networkName
+                    existingPassphrase = existing.passphrase
+                }
+                probeLatch.countDown()
+            }
+            probeLatch.await(2, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (e: Exception) {
+            ownsP2pGroup = false
+            AppLog.w("CarPlayWireless: Wi-Fi Direct unavailable (${e.javaClass.simpleName}: ${e.message})")
+            return
+        }
+
+        val hasUsable = !existingSsid.isNullOrEmpty() && !existingPassphrase.isNullOrEmpty() && hasActiveP2pInterface()
+        if (hasExisting && hasUsable && !CarPlayWirelessLinkPolicy.shouldRemoveStaleP2pGroup(
+                hasExistingGroup = true,
+                hasUsableGroup = true,
+                nativeWifiDirectActive = nativeWifiDirectActive(),
+                forceReset = forceReset,
+            )
+        ) {
+            hotspotSsid = existingSsid
+            hotspotPassphrase = existingPassphrase
+            ownsP2pGroup = false
+            AppLog.i("CarPlayWireless: reusing shared Wi-Fi Direct AP (ssid='${hotspotSsid}')")
+            return
+        }
+
+        if (CarPlayWirelessLinkPolicy.shouldRemoveStaleP2pGroup(
+                hasExistingGroup = hasExisting,
+                hasUsableGroup = hasUsable,
+                nativeWifiDirectActive = nativeWifiDirectActive(),
+                forceReset = forceReset,
+            )
+        ) {
+            AppLog.i("CarPlayWireless: removing stale Wi-Fi Direct group (ssid='${existingSsid ?: "none"}', usable=$hasUsable, native=${nativeWifiDirectActive()}, force=$forceReset)")
+            removeGroupAndWait(mgr, ch)
         }
 
         val latch = java.util.concurrent.CountDownLatch(1)
@@ -533,46 +644,35 @@ class CarPlayWirelessManager(
             }
         }
         try {
-            // Check if a P2P group already exists, otherwise create a fresh Group Owner AP.
-            mgr.requestGroupInfo(ch) { existing ->
-                if (existing != null && !existing.networkName.isNullOrEmpty() && !existing.passphrase.isNullOrEmpty()) {
-                    hotspotSsid = existing.networkName
-                    hotspotPassphrase = existing.passphrase
-                    ownsP2pGroup = false
-                    AppLog.i("CarPlayWireless: reusing Wi-Fi Direct AP (ssid='${hotspotSsid}')")
-                    latch.countDown()
-                } else {
-                    ownsP2pGroup = true
-                    mgr.createGroup(
-                        ch,
-                        object : WifiP2pManager.ActionListener {
-                            override fun onSuccess() {
-                                Thread({
-                                    repeat(12) {
-                                        if (!hotspotSsid.isNullOrEmpty()) return@Thread
-                                        try { Thread.sleep(250) } catch (_: InterruptedException) { return@Thread }
-                                        mgr.requestGroupInfo(ch) { g ->
-                                            if (g != null && !g.networkName.isNullOrEmpty()) {
-                                                hotspotSsid = g.networkName
-                                                hotspotPassphrase = g.passphrase
-                                                AppLog.i("CarPlayWireless: Wi-Fi Direct AP created (ssid='${hotspotSsid}', hasPass=${!hotspotPassphrase.isNullOrEmpty()})")
-                                                latch.countDown()
-                                            }
-                                        }
+            ownsP2pGroup = true
+            mgr.createGroup(
+                ch,
+                object : WifiP2pManager.ActionListener {
+                    override fun onSuccess() {
+                        Thread({
+                            repeat(12) {
+                                if (!hotspotSsid.isNullOrEmpty()) return@Thread
+                                try { Thread.sleep(250) } catch (_: InterruptedException) { return@Thread }
+                                mgr.requestGroupInfo(ch) { g ->
+                                    if (g != null && !g.networkName.isNullOrEmpty()) {
+                                        hotspotSsid = g.networkName
+                                        hotspotPassphrase = g.passphrase
+                                        AppLog.i("CarPlayWireless: Wi-Fi Direct AP created (ssid='${hotspotSsid}', hasPass=${!hotspotPassphrase.isNullOrEmpty()})")
+                                        latch.countDown()
                                     }
-                                    latch.countDown()
-                                }, "carplay-p2p-wait").apply { isDaemon = true; start() }
+                                }
                             }
+                            latch.countDown()
+                        }, "carplay-p2p-wait").apply { isDaemon = true; start() }
+                    }
 
-                            override fun onFailure(reason: Int) {
-                                ownsP2pGroup = false
-                                AppLog.w("CarPlayWireless: Wi-Fi Direct createGroup failed (reason=$reason); checking existing group")
-                                readGroup()
-                            }
-                        },
-                    )
-                }
-            }
+                    override fun onFailure(reason: Int) {
+                        ownsP2pGroup = false
+                        AppLog.w("CarPlayWireless: Wi-Fi Direct createGroup failed (reason=$reason); checking existing group")
+                        readGroup()
+                    }
+                },
+            )
             latch.await(5, java.util.concurrent.TimeUnit.SECONDS)
         } catch (e: Exception) {
             ownsP2pGroup = false
@@ -664,16 +764,8 @@ class CarPlayWirelessManager(
     }
 
     private fun resolveWifiNetwork(): WifiNetworkInfo? {
-        val ifaces = runCatching { NetworkInterface.getNetworkInterfaces()?.toList() }.getOrNull() ?: return null
-        val interfaces = ifaces
-            .filter { runCatching { it.isUp && !it.isLoopback && !it.isVirtual }.getOrDefault(false) }
-            .mapNotNull { iface ->
-                iface.inetAddresses.toList()
-                    .filterIsInstance<Inet4Address>()
-                    .firstOrNull { !it.isLoopbackAddress }
-                    ?.hostAddress
-                    ?.let { CarPlayWirelessLinkPolicy.Interface(iface.name, it) }
-            }
+        val interfaces = listActiveIpv4Interfaces()
+        if (interfaces.isEmpty()) return null
         val pick = CarPlayWirelessLinkPolicy.pickWifiDirect(hotspotSsid, hotspotPassphrase, interfaces) ?: return null
         val ipv4 = InetAddress.getByName(pick.ipv4) as Inet4Address
         return WifiNetworkInfo(ipv4, listOf(pick.ipv4), pick.ssid, passphrase = pick.passphrase, channel = 36)
@@ -1032,6 +1124,13 @@ class CarPlayWirelessManager(
         }
 
         fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(Locale.US, it.toInt() and 0xff) }
+
+        fun hasPreciseLocationPermission(context: Context): Boolean =
+            if (!CarPlayWirelessLinkPolicy.requiresPreciseLocation(Build.VERSION.SDK_INT, CarPlayWirelessLink.WIFI_DIRECT)) true
+            else androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.ACCESS_FINE_LOCATION,
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
         /** `WifiInfo.getFrequency` is API 21; below it the channel is unknown and goes out as 0. */
         fun channelOf(sdk: Int, frequencyMhz: () -> Int?): Int =
