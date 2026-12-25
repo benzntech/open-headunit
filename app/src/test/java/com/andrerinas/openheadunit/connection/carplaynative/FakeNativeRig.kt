@@ -223,7 +223,12 @@ internal class FakeCarPlayNetworkOpener(
         failOpen?.let { throw it }
         starts.incrementAndGet()
         val ipv6 = UserspaceIpv6Stack.linkLocalFromMac(hostMac)
-        val sockets = JvmAirPlaySocketFactory(loopback)
+        val innerSockets = JvmAirPlaySocketFactory(loopback)
+        // Bind an ephemeral loopback port so host wildcard listeners on 7000 (e.g. macOS AirPlay Receiver)
+        // do not answer the post-close connect probe.
+        val sockets = object : AirPlaySocketFactory by innerSockets {
+            override fun bindTcp(port: Int, backlog: Int) = innerSockets.bindTcp(0, backlog)
+        }
         val closed = java.util.concurrent.atomic.AtomicBoolean(false)
         val rx = Thread({
             var seen = false

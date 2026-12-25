@@ -296,6 +296,8 @@ dependencies {
     testImplementation("org.mockito:mockito-core:5.14.2")
     // Runs the parts that need real Android classes (theme attributes, drawables) on the JVM.
     testImplementation("org.robolectric:robolectric:4.16")
+    // Robolectric 4.16 pulls conscrypt-openjdk-uber:2.5.2, which lacks osx-aarch_64 / linux-aarch_64 natives.
+    testRuntimeOnly("org.conscrypt:conscrypt-openjdk-uber:2.6.2")
 
     implementation(project(":contract"))
 
