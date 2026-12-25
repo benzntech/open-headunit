@@ -81,6 +81,7 @@ License: GNU General Public License v3.0 (GPL-3.0)
 
 Native CarPlay files informed by or ported from xcertplay, under
 `connection/carplaynative/`:
+  - CarPlayLocalIdentity.kt
   - HostMacPolicy.kt
   - airplay/AirPlayAudioRouting.kt
   - airplay/AirPlayCommands.kt
@@ -133,6 +134,7 @@ xcertplay (GPL-3.0) as its base and DiAuto (AGPL-3.0) for its UI/website.
 Open Headunit does NOT vendor, link, or import DiPlay. Only protocol design
 details and ported helper logic in the in-tree Kotlin files below draw on
 DiPlay's documented behavior:
+  - CarPlayLocalIdentity.kt
   - HostMacPolicy.kt
   - airplay/AirPlayServer.kt
   - airplay/AirPlayStreams.kt
@@ -148,6 +150,7 @@ DiPlay's documented behavior:
   - usb/NtbReassembler.kt
   - usb/UsbmuxCodec.kt
   - usb/UsbmuxHost.kt
+  - wireless/CarPlayWirelessLink.kt
 
 
 5. CarLink
