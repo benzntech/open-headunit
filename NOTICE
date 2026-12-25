@@ -151,6 +151,7 @@ DiPlay's documented behavior:
   - usb/UsbmuxCodec.kt
   - usb/UsbmuxHost.kt
   - wireless/CarPlayWirelessLink.kt
+  - wireless/CarPlayWirelessManager.kt
 
 
 5. CarLink
@@ -184,6 +185,9 @@ This note is an engineering inventory, not formal legal advice.
   notices, and modification records) prior to any public release or relicensing.
 - Apple MFi credentials: unlike experimental third-party builds referenced in
   upstream READMEs, Open Headunit ships no Apple MFi certificates or private
-  keys. Users supply their own identity locally.
+  keys. Users supply their own identity locally. When none is configured,
+  `CarPlayLocalIdentity.kt` can generate a self-signed P-256 fallback identity
+  on-device under `no_backup/offline-mfi/`; stock iOS rejects self-signed
+  identities with `0xAA04 AuthenticationFailed`.
 - Formal legal sign-off on derived-code obligations remains pending review by
   the project maintainers/counsel before release.
