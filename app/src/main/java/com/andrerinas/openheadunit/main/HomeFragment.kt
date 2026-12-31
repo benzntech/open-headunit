@@ -90,6 +90,11 @@ import com.andrerinas.openheadunit.connection.ConnectionNetworkDetail
 import com.andrerinas.openheadunit.connection.ConnectionNetworkDetailPolicy
 import com.andrerinas.openheadunit.connection.ConnectionStage
 import com.andrerinas.openheadunit.connection.ConnectionStageTracker
+import com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeManager
+import com.andrerinas.openheadunit.connection.carplaynative.CarPlayStatusTracker
+import com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeWiring
+import com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessManager
+import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.DriverPlatformPolicy
 import com.andrerinas.openheadunit.view.HomePagesHintView
 import androidx.activity.OnBackPressedCallback
 import com.andrerinas.openheadunit.connection.CommManager
@@ -111,9 +116,51 @@ class HomeFragment : Fragment() {
         }
     }
 
+    private var pendingCarPlayStart: (() -> Unit)? = null
+
+    private val carPlayLocationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        val pending = pendingCarPlayStart
+        pendingCarPlayStart = null
+        val fineGranted = results[android.Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            ContextCompat.checkSelfPermission(
+                requireContext(),
+                android.Manifest.permission.ACCESS_FINE_LOCATION,
+            ) == PackageManager.PERMISSION_GRANTED
+        if (fineGranted) {
+            pending?.invoke()
+        } else {
+            ToastUtils.showToast(requireContext(), R.string.carplay_location_permission_required, Toast.LENGTH_LONG, force = true)
+        }
+    }
+
+    private fun ensureCarPlayLocationThen(onReady: () -> Unit) {
+        val ctx = requireContext()
+        val link = App.provide(ctx).settings.carPlayWirelessLink
+        val needsFineLocation =
+            link == com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessLink.WIFI_DIRECT &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                ContextCompat.checkSelfPermission(
+                    ctx,
+                    android.Manifest.permission.ACCESS_FINE_LOCATION,
+                ) != PackageManager.PERMISSION_GRANTED
+        if (!needsFineLocation) {
+            onReady()
+            return
+        }
+        pendingCarPlayStart = onReady
+        carPlayLocationPermissionLauncher.launch(
+            arrayOf(
+                android.Manifest.permission.ACCESS_FINE_LOCATION,
+                android.Manifest.permission.ACCESS_COARSE_LOCATION,
+            ),
+        )
+    }
+
     private val bluetoothPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
         if (isGranted) {
-            showNativeAaDeviceSelector()
+            showNativeAaDeviceSelector(androidOnly = true)
         } else {
             ToastUtils.showToast(requireContext(), R.string.bt_permission_denied, Toast.LENGTH_LONG, force = true)
         }
@@ -122,13 +169,14 @@ class HomeFragment : Fragment() {
     private val mainViewModel: MainViewModel by activityViewModels()
 
     private lateinit var selfModeTile: View
-    private lateinit var usbTile: View
+    private lateinit var androidAutoTile: View
     private lateinit var settingsTile: View
-    private lateinit var wifiTile: View
+    private lateinit var carplayTile: View
     private lateinit var exitButton: View
     private lateinit var appsButton: View
     private var sidebarAppsButton: View? = null
     private var primaryAction: View? = null
+    private var primarySecondaryAction: View? = null
     private var primaryCancel: View? = null
     private lateinit var favoriteSlots: List<View>
     private var decision: HomePrimaryPolicy.Decision? = null
@@ -228,13 +276,14 @@ class HomeFragment : Fragment() {
         cachedPalette = null
         LayoutInflater.from(container.context).inflate(R.layout.fragment_home, container, true)
         selfModeTile = container.findViewById(R.id.self_mode_button)
-        usbTile = container.findViewById(R.id.usb_button)
+        androidAutoTile = container.findViewById(R.id.android_auto_button)
         settingsTile = container.findViewById(R.id.settings_button)
-        wifiTile = container.findViewById(R.id.wifi_button)
+        carplayTile = container.findViewById(R.id.carplay_button)
         exitButton = container.findViewById(R.id.exit_button)
         appsButton = container.findViewById(R.id.apps_button)
         sidebarAppsButton = container.findViewById(R.id.sidebar_apps_button)
         primaryAction = container.findViewById(R.id.home_primary_action)
+        primarySecondaryAction = container.findViewById(R.id.home_primary_secondary_action)
         primaryCancel = container.findViewById(R.id.home_primary_cancel)
         favoriteSlots = HomeUiHelper.favoriteSlotIds.mapNotNull { container.findViewById(it) }
         pageCount = 1
@@ -316,6 +365,21 @@ class HomeFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 ConnectionStageTracker.network.collect { renderHome() }
+            }
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                ConnectionStageTracker.peerName.collect { renderHome() }
+            }
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                CarPlayStatusTracker.state.collect { cp ->
+                    val active = commManager.isConnected || cp.live
+                    if (lastSessionActive != null && lastSessionActive != active) showFirstPage(animate = false)
+                    lastSessionActive = active
+                    renderHome()
+                }
             }
         }
 
@@ -423,12 +487,16 @@ class HomeFragment : Fragment() {
             when (methodId) {
                 Settings.AUTO_CONNECT_LAST_SESSION ->
                     if (appSettings.autoConnectLastSession && !hasAttemptedAutoConnect) {
-                        HomeUiHelper.lastConnection(appSettings)?.takeUnless { it == HomePrimaryPolicy.Connection.USB && usbRefused }
+                        HomeUiHelper.lastConnection(appSettings)?.takeUnless {
+                            it == HomePrimaryPolicy.Connection.ANDROID_AUTO &&
+                                appSettings.lastConnectionType == Settings.CONNECTION_TYPE_USB &&
+                                usbRefused
+                        }
                     } else null
                 Settings.AUTO_CONNECT_SELF_MODE ->
                     if (appSettings.autoStartSelfMode && !hasAutoStarted) HomePrimaryPolicy.Connection.SELF else null
                 Settings.AUTO_CONNECT_SINGLE_USB ->
-                    if (appSettings.autoConnectSingleUsbDevice && !hasAttemptedSingleUsbAutoConnect && !usbRefused) HomePrimaryPolicy.Connection.USB else null
+                    if (appSettings.autoConnectSingleUsbDevice && !hasAttemptedSingleUsbAutoConnect && !usbRefused) HomePrimaryPolicy.Connection.ANDROID_AUTO else null
                 else -> null
             }
         }
@@ -520,9 +588,11 @@ class HomeFragment : Fragment() {
         val appSettings = App.provide(ctx).settings
         val facts = status.facts()
         facts.frequencyMhz?.let { WifiBandCapability.noteFrequency(appSettings, it) }
+        val showOnCard = appSettings.showsWifi() &&
+            (decision.primary == HomePrimaryPolicy.Connection.ANDROID_AUTO || decision.showDualPlatformActions)
         val line = HomeWifiStatusPolicy.line(
             phoneHotspot = phoneHotspotChosen(appSettings),
-            cardIsWifi = decision.primary == HomePrimaryPolicy.Connection.WIFI,
+            cardIsWifi = showOnCard,
             facts = facts,
         )
         HomeUiHelper.applyWifiStatus(ctx, root, appSettings, decision, homePalette(ctx), line, status.isScanning)
@@ -534,35 +604,78 @@ class HomeFragment : Fragment() {
         val appSettings = App.provide(ctx).settings
         val usbPhone = detectedUsbPhone(ctx)
         val chosen = HomeUiHelper.chosenConnections(appSettings)
+        val cpStatus = CarPlayStatusTracker.state.value
+        val carPlayLive = isCarPlayLive() || cpStatus.live
+        val aaLive = sessionLive()
+        val carPlayConnecting = !carPlayLive && !aaLive && cpStatus.connecting
+        val carPlayListening = !carPlayLive && !aaLive &&
+            (cpStatus.listening || AapService.instance?.carPlayWirelessManagerIfMade?.isListening == true)
         val decision = HomePrimaryPolicy.decide(
             HomePrimaryPolicy.Input(
                 chosen = chosen,
                 lastConnection = HomeUiHelper.lastConnection(appSettings),
                 usbPhoneDetected = usbPhone != null,
-                sessionActive = sessionLive(),
+                sessionActive = aaLive || carPlayLive,
                 reconnectTarget = reconnectTarget,
                 wifiScanning = AapService.scanningState.value,
-                sessionConnection = transportConnection().takeIf { sessionLive() },
-                stage = shownStage(),
-                attemptConnection = transportConnection().takeIf { !sessionLive() }
+                sessionConnection = when {
+                    carPlayLive -> HomePrimaryPolicy.Connection.CARPLAY
+                    aaLive -> transportConnection()
+                    else -> null
+                },
+                stage = if (carPlayLive || carPlayConnecting) null else shownStage(),
+                attemptConnection = when {
+                    carPlayConnecting -> HomePrimaryPolicy.Connection.CARPLAY
+                    aaLive -> null
+                    else -> transportConnection()
+                },
+                carPlayConnecting = carPlayConnecting,
+                carPlayListening = carPlayListening,
             )
         )
         this.decision = decision
         // A connection that starts under the hint takes the screen back; the hint was seen.
-        if (pagesHint != null && (commManager.isConnected || !HomePagesHintPolicy.isIdle(decision.status))) {
+        if (pagesHint != null && (commManager.isConnected || carPlayLive || !HomePagesHintPolicy.isIdle(decision.status))) {
             pagesHint?.close(HomePagesHintView.Reason.LEFT)
         }
         val palette = homePalette(ctx)
-        // With more than one page the card is not always in view, so the bar carries every chosen
-        // connection, the one the card offers included. Otherwise, on a page without the card, a
-        // unit with a single chosen mode has no way to start it.
         val barConnections = HomePrimaryPolicy.barConnections(
             decision, chosen, HomePagesPolicy.barCarriesEveryConnection(pageCount)
         )
+        val usbName = usbPhone?.let { phoneName(it) }
+        val activeDeviceName = when {
+            carPlayLive || carPlayConnecting -> cpStatus.deviceName ?: "iPhone"
+            decision.primary == HomePrimaryPolicy.Connection.ANDROID_AUTO &&
+                (decision.status == HomePrimaryPolicy.Status.ACTIVE_SESSION ||
+                    decision.status == HomePrimaryPolicy.Status.CONNECTING ||
+                    decision.status == HomePrimaryPolicy.Status.RECONNECTING) ->
+                ConnectionStageTracker.peerName.value ?: usbName ?: resolveNativePeerName(ctx, appSettings)
+            else -> usbName
+        }
+        val activeTransportHint = if (decision.status == HomePrimaryPolicy.Status.ACTIVE_SESSION) {
+            when {
+                carPlayLive -> if (AapService.instance?.carPlayNativeManagerIfMade?.isLive == true) {
+                    getString(R.string.home_subtitle_usb)
+                } else {
+                    getString(R.string.home_kicker_wireless)
+                }
+                commManager.isUsbSession -> getString(R.string.home_subtitle_usb)
+                commManager.isLoopbackSession -> getString(R.string.home_subtitle_self)
+                else -> getString(R.string.home_kicker_wireless)
+            }
+        } else null
         HomeUiHelper.applyBar(ctx, root, appSettings, barConnections, palette, decision.tiles)
         HomeUiHelper.applyPrimaryCard(
-            ctx, root, appSettings, decision, usbPhone?.let { phoneName(it) }, reconnectSecondsLeft, palette,
-            networkLine = ConnectionStageTracker.network.value?.let { networkText(it) }
+            context = ctx,
+            rootView = root,
+            settings = appSettings,
+            decision = decision,
+            phoneName = usbName,
+            secondsLeft = reconnectSecondsLeft,
+            palette = palette,
+            networkLine = ConnectionStageTracker.network.value?.let { networkText(it) },
+            deviceName = activeDeviceName,
+            activeTransportHint = activeTransportHint,
         )
         HomeUiHelper.fitDriverBar(root, appSettings.homeButtonScalePercent)
         val waiting = homeWifiStatus?.isWaitingForHotspot == true
@@ -571,9 +684,23 @@ class HomeFragment : Fragment() {
         renderWifiStatus()
         renderHomeInfo()
         reportBringUpOwner()
-        // Cancel, the progress bar and the step come and go with the status, so the lines that fit
-        // change with it, not only with the layout.
         scheduleCardFit(root)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun resolveNativePeerName(ctx: Context, settings: Settings): String? {
+        if (settings.wifiConnectionMode != WifiLauncherMode.NATIVE) return null
+        val mac = settings.lastConnectedNativeMac.takeIf { it.isNotBlank() } ?: return null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return null
+        }
+        return runCatching {
+            BluetoothHelper.getBluetoothAdapter(ctx)?.bondedDevices
+                ?.firstOrNull { it.address.equals(mac, ignoreCase = true) }
+                ?.name?.takeIf { it.isNotBlank() }
+        }.getOrNull()
     }
 
     /**
@@ -597,12 +724,11 @@ class HomeFragment : Fragment() {
         it is CommManager.ConnectionState.HandshakeComplete || it is CommManager.ConnectionState.TransportStarted
     }
 
-    /** What the session, or the attempt in flight, goes over. Null without a connection. */
+    /** What the session, or the attempt in flight, belongs to. Null without a connection. */
     private fun transportConnection(): HomePrimaryPolicy.Connection? = when {
         !commManager.isConnected -> null
-        commManager.isUsbSession -> HomePrimaryPolicy.Connection.USB
         commManager.isLoopbackSession -> HomePrimaryPolicy.Connection.SELF
-        else -> HomePrimaryPolicy.Connection.WIFI
+        else -> HomePrimaryPolicy.Connection.ANDROID_AUTO
     }
 
     /**
@@ -652,11 +778,25 @@ class HomeFragment : Fragment() {
         // During the countdown Cancel only ends the countdown, even when the pill was hidden for it
         // (HomePrimaryPolicy.homeTellsBringUp): the card then shows the listening step with its own
         // Cancel, which is the one that stops the bring-up.
-        if (decision?.status == HomePrimaryPolicy.Status.RECONNECTING) {
-            cancelAutoConnectCountdown()
-        } else {
-            (activity as? MainActivity)?.cancelBringUp("home Cancel")
+        when {
+            decision?.status == HomePrimaryPolicy.Status.RECONNECTING -> cancelAutoConnectCountdown()
+            decision?.primary == HomePrimaryPolicy.Connection.CARPLAY -> cancelCarPlayBringUp()
+            else -> (activity as? MainActivity)?.cancelBringUp("home Cancel")
         }
+    }
+
+    private fun cancelCarPlayBringUp() {
+        AppLog.i("HomeFragment: CarPlay bring-up cancelled from Home")
+        CarPlayStatusTracker.clearConnecting()
+        AapService.instance?.carPlayWirelessManagerIfMade?.let { cp ->
+            cp.setPromptHold(false)
+            cp.deferBackground(
+                com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.NativeDriverSelectionPolicy.CANCEL_REFUSAL_MS
+            )
+        }
+        AapService.instance?.carPlayNativeManagerIfMade?.takeIf { !it.isLive }?.stop(CarPlayNativeManager.USER_EXIT)
+        (activity as? MainActivity)?.suppressAutoConnectUiFor(MainActivity.AutoConnectProtocol.ANDROID_AUTO)
+        renderHome()
     }
 
     /**
@@ -1887,9 +2027,8 @@ class HomeFragment : Fragment() {
         sidebarAppsButton?.setOnClickListener { openAppDrawer() }
         exitButton.setOnClickListener { exitApp() }
         selfModeTile.setOnClickListener { onSelfModeClicked() }
-        usbTile.setOnClickListener { onUsbClicked() }
-        wifiTile.setOnClickListener { onWifiClicked() }
-        wifiTile.setOnLongClickListener {
+        androidAutoTile.setOnClickListener { onAndroidAutoClicked() }
+        androidAutoTile.setOnLongClickListener {
             openNetworkList()
             true
         }
@@ -1897,6 +2036,7 @@ class HomeFragment : Fragment() {
             startActivity(Intent(requireContext(), SettingsActivity::class.java))
         }
         primaryAction?.setOnClickListener { onPrimaryActionClicked() }
+        primarySecondaryAction?.setOnClickListener { onPrimarySecondaryActionClicked() }
         primaryCancel?.setOnClickListener { onPrimaryCancelClicked() }
         favoriteSlots.forEachIndexed { slot, slotView ->
             slotView.setOnClickListener { onFavoriteClicked(slot) }
@@ -1919,64 +2059,188 @@ class HomeFragment : Fragment() {
         startActivity(com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeActivity.intent(requireContext()))
     }
 
-    private fun handleCarPlayOnlyAction(wireless: Boolean) {
-        if (isCarPlayLive()) {
-            openCarPlayProjection()
+    private fun suppressCarPlayForAndroidAuto() {
+        CarPlayStatusTracker.clearConnecting()
+        (activity as? MainActivity)?.suppressAutoConnectUiFor(MainActivity.AutoConnectProtocol.ANDROID_AUTO)
+        AapService.instance?.carPlayWirelessManagerIfMade?.let { cp ->
+            cp.setPromptHold(false)
+            cp.deferBackground(
+                com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.NativeDriverSelectionPolicy.CHOSEN_EXCLUSIVE_MS
+            )
+        }
+    }
+
+    private fun suppressAndroidAutoForCarPlay() {
+        cancelAutoConnectCountdown()
+        (activity as? MainActivity)?.suppressAutoConnectUiFor(MainActivity.AutoConnectProtocol.CARPLAY)
+        val ctx = context ?: return
+        ContextCompat.startForegroundService(
+            ctx,
+            Intent(ctx, AapService::class.java).apply {
+                action = AapService.ACTION_NATIVE_AA_CANCEL_POKE
+                putExtra(AapService.EXTRA_DEFER_CARPLAY, false)
+            },
+        )
+    }
+
+    private fun disconnectActiveSession() {
+        val ctx = context ?: return
+        if (isCarPlayLive() || CarPlayStatusTracker.state.value.live) {
+            AppLog.i("HomeFragment: Disconnecting active CarPlay session from Home")
+            val svc = AapService.instance
+            svc?.carPlayNativeManagerIfMade?.stop(CarPlayNativeManager.USER_EXIT)
+            svc?.carPlayWirelessManagerIfMade?.stopSession(CarPlayNativeManager.USER_EXIT)
+            CarPlayStatusTracker.setLive(false)
+            renderHome()
             return
         }
-        val ctx = requireContext()
-        if (wireless) {
-            if (!com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeWiring.enabled(ctx)) {
-                startActivity(Intent(ctx, SettingsActivity::class.java))
-                return
-            }
-            val svc = AapService.instance
-            if (svc != null) {
-                viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-                    val started = svc.carPlayWirelessManager?.start() == true
-                    withContext(Dispatchers.Main) {
-                        if (isAdded) {
-                            ToastUtils.showToast(
-                                ctx,
-                                if (started) R.string.home_subtitle_carplay_listening else R.string.carplay_native_status,
-                                Toast.LENGTH_SHORT,
-                                force = true,
-                            )
-                            renderHome()
-                        }
-                    }
-                }
-            }
-        } else {
-            AapService.instance?.checkAlreadyConnectedUsb()
-            ToastUtils.showToast(ctx, R.string.home_title_carplay_ready, Toast.LENGTH_SHORT, force = true)
-            renderHome()
+        if (commManager.isConnected) {
+            AppLog.i("HomeFragment: Disconnecting active Android Auto session from Home")
+            ContextCompat.startForegroundService(
+                ctx,
+                Intent(ctx, AapService::class.java).apply {
+                    action = AapService.ACTION_END_SESSION_STAY_ARMED
+                },
+            )
         }
     }
 
     private fun onPrimaryActionClicked() {
-        if (isCarPlayLive()) {
-            openCarPlayProjection()
-            return
-        }
-        val appSettings = App.provide(requireContext()).settings
         val decision = decision ?: return
-        if (!appSettings.showsAndroidAuto()) {
-            handleCarPlayOnlyAction(wireless = decision.primary == HomePrimaryPolicy.Connection.WIFI)
-            return
-        }
         when (decision.status) {
-            HomePrimaryPolicy.Status.ACTIVE_SESSION -> openProjection()
-            // Ends the wait; the auto-connect that was counting down starts right away.
+            HomePrimaryPolicy.Status.ACTIVE_SESSION -> {
+                if (isCarPlayLive() || CarPlayStatusTracker.state.value.live) {
+                    openCarPlayProjection()
+                } else {
+                    openProjection()
+                }
+            }
             HomePrimaryPolicy.Status.RECONNECTING -> reconnectCountdown?.cancel()
-            else -> when (decision.primary) {
-                HomePrimaryPolicy.Connection.USB -> onUsbClicked()
-                HomePrimaryPolicy.Connection.WIFI -> onWifiClicked()
-                HomePrimaryPolicy.Connection.SELF -> onSelfModeClicked()
+            else -> if (decision.showDualPlatformActions) {
+                onAndroidAutoClicked()
+            } else {
+                when (decision.primary) {
+                    HomePrimaryPolicy.Connection.ANDROID_AUTO -> onAndroidAutoClicked()
+                    HomePrimaryPolicy.Connection.CARPLAY -> onCarPlayClicked()
+                    HomePrimaryPolicy.Connection.SELF -> onSelfModeClicked()
+                }
             }
         }
     }
 
+    private fun onPrimarySecondaryActionClicked() {
+        val decision = decision ?: return
+        when {
+            decision.status == HomePrimaryPolicy.Status.ACTIVE_SESSION -> disconnectActiveSession()
+            decision.showDualPlatformActions -> onCarPlayClicked()
+        }
+    }
+
+    private fun onCarPlayClicked() {
+        val ctx = requireContext()
+        val settings = App.provide(ctx).settings
+        if (!settings.showsCarPlay()) {
+            ToastUtils.showToast(ctx, R.string.category_carplay, Toast.LENGTH_SHORT)
+            return
+        }
+        suppressAndroidAutoForCarPlay()
+        if (isCarPlayLive() || CarPlayStatusTracker.state.value.live) {
+            openCarPlayProjection()
+            return
+        }
+        if (CarPlayStatusTracker.state.value.connecting) {
+            showFirstPage(animate = true)
+            return
+        }
+        if (!CarPlayNativeWiring.enabled(ctx)) {
+            startActivity(Intent(ctx, SettingsActivity::class.java))
+            return
+        }
+        // Check USB CarPlay first if an iPhone is attached over USB.
+        AapService.instance?.checkAlreadyConnectedUsb()
+        if (!settings.showsWifi()) {
+            ToastUtils.showToast(ctx, R.string.home_title_carplay_ready, Toast.LENGTH_SHORT, force = true)
+            renderHome()
+            return
+        }
+        ensureCarPlayLocationThen {
+            val targetPhone = findPreferredCarPlayPhone(requireContext())
+            val phoneName = targetPhone?.second ?: "iPhone"
+            CarPlayStatusTracker.beginConnecting(phoneName)
+            val svc = AapService.instance
+            if (svc == null) {
+                ContextCompat.startForegroundService(
+                    requireContext(),
+                    Intent(requireContext(), AapService::class.java),
+                )
+                CarPlayStatusTracker.clearConnecting()
+                ToastUtils.showToast(
+                    requireContext(),
+                    R.string.carplay_wireless_start_failed,
+                    Toast.LENGTH_SHORT,
+                    force = true,
+                )
+                renderHome()
+                return@ensureCarPlayLocationThen
+            }
+            (activity as? MainActivity)?.beginAutoConnect(
+                "Wireless CarPlay: $phoneName",
+                MainActivity.ConnectionUiMode.PILL_THEN_OVERLAY,
+                getString(R.string.connecting_driver_carplay, phoneName),
+                protocol = MainActivity.AutoConnectProtocol.CARPLAY,
+            )
+            viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+                val started = if (targetPhone != null) {
+                    svc.carPlayWirelessManager?.connectToPhone(targetPhone.first) == true
+                } else {
+                    svc.carPlayWirelessManager?.start() == true
+                }
+                withContext(Dispatchers.Main) {
+                    if (!isAdded) return@withContext
+                    if (!started) {
+                        CarPlayStatusTracker.clearConnecting()
+                        (activity as? MainActivity)?.suppressAutoConnectUiFor(MainActivity.AutoConnectProtocol.ANDROID_AUTO)
+                        ToastUtils.showToast(
+                            requireContext(),
+                            R.string.carplay_wireless_start_failed,
+                            Toast.LENGTH_SHORT,
+                            force = true,
+                        )
+                    }
+                    renderHome()
+                }
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun findPreferredCarPlayPhone(ctx: Context): Pair<String, String>? {
+        val knownMacs = CarPlayWirelessManager.knownPhoneMacs(ctx)
+        val lastMac = CarPlayWirelessManager.lastPhoneMac(ctx)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return (lastMac ?: knownMacs.firstOrNull())?.let { it to "iPhone" }
+        }
+        val adapter = BluetoothHelper.getBluetoothAdapter(ctx) ?: return (lastMac ?: knownMacs.firstOrNull())?.let { it to "iPhone" }
+        val bonded = runCatching { adapter.bondedDevices.orEmpty() }.getOrDefault(emptySet())
+        val lastDev = lastMac?.let { mac -> bonded.firstOrNull { it.address.equals(mac, ignoreCase = true) } }
+        if (lastDev != null) return lastDev.address to (lastDev.name ?: "iPhone")
+        val knownDev = bonded.firstOrNull { dev -> knownMacs.any { it.equals(dev.address, ignoreCase = true) } }
+        if (knownDev != null) return knownDev.address to (knownDev.name ?: "iPhone")
+        val iPhoneDev = bonded.firstOrNull { dev ->
+            DriverPlatformPolicy.detectPlatform(
+                mac = dev.address,
+                name = dev.name,
+                uuids = runCatching { dev.uuids?.map { it.uuid.toString() } }.getOrNull(),
+                knownCarPlayMacs = knownMacs,
+                provenAaMacs = App.provide(ctx).settings.nativeProvenPhones,
+                carPlayEnabled = true,
+                androidAutoEnabled = true,
+            ) == DriverPlatformPolicy.Platform.CARPLAY
+        }
+        return iPhoneDev?.let { it.address to (it.name ?: "iPhone") }
+    }
     private fun exitApp() {
         val appSettings = App.provide(requireContext()).settings
         val exitAction = ExitActionPolicy.homeExit(
@@ -2032,82 +2296,90 @@ class HomeFragment : Fragment() {
         }
     }
 
-    private fun onUsbClicked() {
-        if (isCarPlayLive()) {
-            openCarPlayProjection()
+    private fun onAndroidAutoClicked() {
+        val ctx = requireContext()
+        val appSettings = App.provide(ctx).settings
+        if (!appSettings.showsAndroidAuto()) {
+            onCarPlayClicked()
             return
         }
-        if (!App.provide(requireContext()).settings.showsAndroidAuto()) {
-            handleCarPlayOnlyAction(wireless = false)
-            return
-        }
-        if (showsBringUp(HomePrimaryPolicy.Connection.USB)) return
-        // Already connected to Android Auto - just show projection
+        suppressCarPlayForAndroidAuto()
+        if (showsBringUp(HomePrimaryPolicy.Connection.ANDROID_AUTO)) return
         if (commManager.isConnected) {
             openProjection()
             return
         }
 
-        AapService.instance?.liftUsbCancel("the USB button was pressed")
+        AapService.instance?.liftUsbCancel("the Android Auto entry point was pressed")
 
-        // Get list of Android USB devices
-        val usbManager = UsbDeviceCompat.usbManager(requireContext())
+        val usbManager = if (appSettings.showsUsb()) UsbDeviceCompat.usbManager(ctx) else null
         val androidDevices = if (usbManager == null) emptyList() else {
-            UsbDeviceDiagnostics.logDeviceList(requireContext(), usbManager, "USB button")
-            usbManager.deviceList.values.filter { UsbDeviceCompat.isConnectable(requireContext(), it) }
+            UsbDeviceDiagnostics.logDeviceList(ctx, usbManager, "Android Auto button")
+            usbManager.deviceList.values.filter { UsbDeviceCompat.isConnectable(ctx, it) }
         }
 
-        // If exactly one device found - auto-connect
         if (usbManager != null && androidDevices.size == 1) {
-            val device = UsbDeviceCompat(androidDevices[0])
-            AppLog.i("USB button: Single device found - ${device.uniqueName}, auto-connecting")
-            (requireActivity() as? MainActivity)?.beginAutoConnect(
-                "USB button auto-connect",
-                MainActivity.ConnectionUiMode.OVERLAY
-            )
-
-            if (device.isInAccessoryMode) {
-                ContextCompat.startForegroundService(requireContext(),
-                    Intent(requireContext(), AapService::class.java).apply {
-                        action = AapService.ACTION_CHECK_USB
-                        putExtra(AapService.EXTRA_USER_REQUESTED, true)
-                    })
-            } else {
-                if (usbManager.hasPermission(device.wrappedDevice)) {
-                    val usbMode = UsbAccessoryMode(usbManager)
-                    val useLibusb = App.provide(requireContext()).settings.useLibusb
-                    viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-                        val success = usbMode.connectAndSwitch(device.wrappedDevice, useLibusb)
-                        withContext(Dispatchers.Main) {
-                            context?.let { ctx ->
-                                if (success) {
-                                    ToastUtils.showToast(ctx, R.string.switching_to_android_auto, Toast.LENGTH_SHORT)
-                                } else {
-                                    ToastUtils.showToast(ctx, R.string.switch_failed, Toast.LENGTH_SHORT, force = true)
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    ToastUtils.showToast(requireContext(), R.string.requesting_usb_permission, Toast.LENGTH_SHORT)
-                    ContextCompat.startForegroundService(requireContext(), Intent(requireContext(), AapService::class.java))
-                    UsbPermissionAsks.askFromUi(requireContext(), device.wrappedDevice)
-                }
-            }
-        } else {
-            // 0 or multiple devices - open the list
+            connectUsbAndroidDevice(usbManager, UsbDeviceCompat(androidDevices[0]))
+            return
+        }
+        if (androidDevices.size > 1) {
             val controller = findNavController()
             if (controller.currentDestination?.id == R.id.homeFragment) {
                 controller.navigate(R.id.action_homeFragment_to_usbListFragment)
             }
+            return
+        }
+        if (appSettings.showsWifi()) {
+            startWirelessAndroidAuto()
+            return
+        }
+        val controller = findNavController()
+        if (controller.currentDestination?.id == R.id.homeFragment) {
+            controller.navigate(R.id.action_homeFragment_to_usbListFragment)
         }
     }
 
-    /**
-     * Headunit Server (Auto)'s one-shot search, as the main button has always started it.
-     * [quietWhenSearching] for the search after a hotspot join, which the service has usually begun
-     * by itself already: saying "already scanning" then would read as a fault.
-     */
+    private fun connectUsbAndroidDevice(usbManager: UsbManager, device: UsbDeviceCompat) {
+        AppLog.i("Android Auto: Single USB device found - ${device.uniqueName}, auto-connecting")
+        val usbPeer = phoneName(device.wrappedDevice)
+        ConnectionStageTracker.reportPeerName(usbPeer)
+        (requireActivity() as? MainActivity)?.beginAutoConnect(
+            "Android Auto USB auto-connect",
+            MainActivity.ConnectionUiMode.OVERLAY,
+            usbPeer?.let { getString(R.string.connecting_driver, it) },
+            protocol = MainActivity.AutoConnectProtocol.ANDROID_AUTO,
+        )
+
+        if (device.isInAccessoryMode) {
+            ContextCompat.startForegroundService(requireContext(),
+                Intent(requireContext(), AapService::class.java).apply {
+                    action = AapService.ACTION_CHECK_USB
+                    putExtra(AapService.EXTRA_USER_REQUESTED, true)
+                })
+        } else {
+            if (usbManager.hasPermission(device.wrappedDevice)) {
+                val usbMode = UsbAccessoryMode(usbManager)
+                val useLibusb = App.provide(requireContext()).settings.useLibusb
+                viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+                    val success = usbMode.connectAndSwitch(device.wrappedDevice, useLibusb)
+                    withContext(Dispatchers.Main) {
+                        context?.let { ctx ->
+                            if (success) {
+                                ToastUtils.showToast(ctx, R.string.switching_to_android_auto, Toast.LENGTH_SHORT)
+                            } else {
+                                ToastUtils.showToast(ctx, R.string.switch_failed, Toast.LENGTH_SHORT, force = true)
+                            }
+                        }
+                    }
+                }
+            } else {
+                ToastUtils.showToast(requireContext(), R.string.requesting_usb_permission, Toast.LENGTH_SHORT)
+                ContextCompat.startForegroundService(requireContext(), Intent(requireContext(), AapService::class.java))
+                UsbPermissionAsks.askFromUi(requireContext(), device.wrappedDevice)
+            }
+        }
+    }
+
     private fun startHeadunitServerSearch(quietWhenSearching: Boolean = false) {
         if (commManager.isConnected) {
             // Already connected
@@ -2119,7 +2391,8 @@ class HomeFragment : Fragment() {
             ToastUtils.showToast(requireContext(), getString(R.string.searching_headunit_server), Toast.LENGTH_SHORT)
             (requireActivity() as? MainActivity)?.beginAutoConnect(
                 "manual WiFi headunit server scan",
-                MainActivity.ConnectionUiMode.OVERLAY
+                MainActivity.ConnectionUiMode.OVERLAY,
+                protocol = MainActivity.AutoConnectProtocol.ANDROID_AUTO,
             )
             val intent = Intent(requireContext(), AapService::class.java).apply {
                 action = AapService.ACTION_START_WIRELESS_SCAN
@@ -2128,49 +2401,29 @@ class HomeFragment : Fragment() {
         }
     }
 
-    private fun onWifiClicked() {
-        if (isCarPlayLive()) {
-            openCarPlayProjection()
-            return
-        }
-        if (!App.provide(requireContext()).settings.showsAndroidAuto()) {
-            handleCarPlayOnlyAction(wireless = true)
-            return
-        }
-        if (showsBringUp(HomePrimaryPolicy.Connection.WIFI)) return
-        // With a session up the wireless tile is the way back to it, the same as the USB one. It
-        // used to do nothing, and on a page without the main button nothing else led back.
-        if (commManager.isConnected) {
-            openProjection()
-            return
-        }
+    private fun startWirelessAndroidAuto() {
         val mode = App.provide(requireContext()).settings.wifiConnectionMode
         when (mode) {
-            WifiLauncherMode.AUTO -> { // Auto (Headunit Server) - One-Shot Scan
-                // On the phone's hotspot with no WiFi yet, the unit joins it first.
+            WifiLauncherMode.AUTO -> {
                 if (!waitForPhoneHotspotFirst()) startHeadunitServerSearch()
             }
-            WifiLauncherMode.HELPER -> { // Helper (Wireless Launcher)
-                if (commManager.isConnected) {
-                    // Already connected
-                } else {
+            WifiLauncherMode.HELPER -> {
+                if (!commManager.isConnected) {
                     val strategy = App.provide(requireContext()).settings.helperConnectionStrategy
                     if (strategy == HelperStrategy.HEADUNIT_HOTSPOT) {
                         if (!AapService.scanningState.value) {
                             (requireActivity() as? MainActivity)?.beginAutoConnect(
                                 "manual WiFi helper scan",
-                                MainActivity.ConnectionUiMode.OVERLAY
+                                MainActivity.ConnectionUiMode.OVERLAY,
+                                protocol = MainActivity.AutoConnectProtocol.ANDROID_AUTO,
                             )
                             val intent = Intent(requireContext(), AapService::class.java).apply {
                                 action = AapService.ACTION_START_WIRELESS_SCAN
                             }
                             ContextCompat.startForegroundService(requireContext(), intent)
                         }
-                        com.andrerinas.openheadunit.utils.ShareHotspotQrDialog.show(
-                            requireContext()
-                        )
+                        com.andrerinas.openheadunit.utils.ShareHotspotQrDialog.show(requireContext())
                     } else if (strategy == HelperStrategy.NEARBY_DEVICES) {
-                        // Nearby Devices — show live discovery dialog
                         showNearbyDeviceSelector()
                     } else if (AapService.scanningState.value) {
                         ToastUtils.showToast(requireContext(), getString(R.string.already_searching_phone), Toast.LENGTH_SHORT)
@@ -2178,7 +2431,8 @@ class HomeFragment : Fragment() {
                         ToastUtils.showToast(requireContext(), getString(R.string.searching_phone), Toast.LENGTH_SHORT)
                         (requireActivity() as? MainActivity)?.beginAutoConnect(
                             "manual WiFi helper scan",
-                            MainActivity.ConnectionUiMode.OVERLAY
+                            MainActivity.ConnectionUiMode.OVERLAY,
+                            protocol = MainActivity.AutoConnectProtocol.ANDROID_AUTO,
                         )
                         val intent = Intent(requireContext(), AapService::class.java).apply {
                             action = AapService.ACTION_START_WIRELESS_SCAN
@@ -2187,9 +2441,7 @@ class HomeFragment : Fragment() {
                     }
                 }
             }
-            WifiLauncherMode.NATIVE -> { // Native AA
-                // A unit whose Bluetooth is an external module has no Android radio to check
-                // and no Android device to pick; AapService arms the module route instead.
+            WifiLauncherMode.NATIVE -> {
                 val route = NativeAaHandshakeManager.wifiButtonRoute(requireContext())
                 if (NativeAaHandshakeManager.transportRoute(requireContext()) == ExternalBtTransportPolicy.Route.HCT) {
                     showManufacturerPhoneSelector()
@@ -2201,7 +2453,7 @@ class HomeFragment : Fragment() {
                     ContextCompat.startForegroundService(requireContext(), intent)
                 } else if (route == ExternalBtTransportPolicy.WifiButton.REFUSED) {
                     AppLog.i(
-                        "HomeFragment: WiFi button refused: route=$route, daemon answer=" +
+                        "HomeFragment: Android Auto poke refused: route=$route, daemon answer=" +
                             "${ZbtDaemonReachability.cached()} ${ZbtDaemonReachability.answerAgeMs()?.let { it / 1000 }}s old"
                     )
                     ToastUtils.showToast(requireContext(), getString(R.string.native_aa_poke_not_running), Toast.LENGTH_LONG, force = true)
@@ -2211,76 +2463,60 @@ class HomeFragment : Fragment() {
                 } else {
                     val appSettings = App.provide(requireContext()).settings
                     val carPlayWirelessEnabled = appSettings.showsCarPlay() &&
-                        com.andrerinas.openheadunit.connection.carplaynative.CarPlayNativeWiring.enabled(requireContext())
+                        CarPlayNativeWiring.enabled(requireContext())
                     val carPlayKnownMacs = if (carPlayWirelessEnabled) {
-                        com.andrerinas.openheadunit.connection.carplaynative.wireless.CarPlayWirelessManager.knownPhoneMacs(requireContext())
+                        CarPlayWirelessManager.knownPhoneMacs(requireContext())
                     } else emptySet()
-                    val combinedProvenMacs = if (carPlayKnownMacs.isEmpty()) appSettings.nativeProvenPhones
-                        else appSettings.nativeProvenPhones + carPlayKnownMacs
                     val cands = BluetoothHelper.driverCandidates(
-                        requireContext(), appSettings.nativePhonesList, combinedProvenMacs
+                        requireContext(), appSettings.nativePhonesList, appSettings.nativeProvenPhones
                     )
-                    val candidates = cands.offered
-                    val connectedMacs = cands.connectedOffered.map { it.address }
+                    val androidCandidates = cands.offered.filter { dev ->
+                        detectDriverPlatform(dev, appSettings, carPlayWirelessEnabled, carPlayKnownMacs) ==
+                            DriverPlatformPolicy.Platform.ANDROID_AUTO
+                    }
+                    val connectedMacs = cands.connectedOffered
+                        .filter { dev -> androidCandidates.any { it.address.equals(dev.address, ignoreCase = true) } }
+                        .map { it.address }
                     val plan = wakePlanFor(cands, appSettings)
-                    val knownCount = (plan.known + carPlayKnownMacs.filter { mac -> candidates.any { it.address.equals(mac, ignoreCase = true) } })
+                    val knownCount = plan.known
+                        .filter { mac -> androidCandidates.any { it.address.equals(mac, ignoreCase = true) } }
                         .map { it.uppercase() }.toSet().size
-                    val hasHistory = knownCount > 0 || appSettings.lastConnectedNativeMac.isNotEmpty() || carPlayKnownMacs.isNotEmpty()
-                    val autoTargetMac = when {
+                    val hasHistory = knownCount > 0 || appSettings.lastConnectedNativeMac.isNotEmpty()
+                    val androidAutoPick = when {
                         connectedMacs.size == 1 -> connectedMacs.first()
                         else -> WakePlanPolicy.autoPick(plan, connectedMacs)
-                            ?: carPlayKnownMacs.firstOrNull { mac -> candidates.any { it.address.equals(mac, ignoreCase = true) } }
+                            ?.takeIf { mac -> androidCandidates.any { it.address.equals(mac, ignoreCase = true) } }
+                            ?: androidCandidates.singleOrNull()?.address
                     }
 
-                    val mode = appSettings.nativeDriverSelectionMode
+                    val selMode = appSettings.nativeDriverSelectionMode
                     val shouldShow = when {
-                        mode == NativeDriverSelectionPolicy.Mode.ALWAYS -> NativeDriverSelectionPolicy.shouldShowSelector(
-                            mode, candidates.size, connectedMacs.size, knownCount, hasHistory
-                        )
-                        carPlayWirelessEnabled -> connectedMacs.size > 1
+                        selMode == NativeDriverSelectionPolicy.Mode.ALWAYS -> androidCandidates.size >= 2
                         else -> NativeDriverSelectionPolicy.shouldShowSelector(
-                            mode = mode,
-                            pairedCount = candidates.size,
+                            mode = selMode,
+                            pairedCount = androidCandidates.size,
                             connectedCount = connectedMacs.size,
                             knownCount = knownCount,
                             hasHistory = hasHistory
                         )
                     }
 
-                    fun connectAutoTarget(mac: String) {
-                        val targetDev = cands.deviceFor(mac)
-                        val devName = targetDev?.name ?: mac
-                        if (targetDev != null && detectDriverPlatform(targetDev, appSettings, carPlayWirelessEnabled, carPlayKnownMacs) ==
-                            com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.DriverPlatformPolicy.Platform.CARPLAY
-                        ) {
-                            connectToCarPlayDevice(mac, devName)
+                    if (selMode == NativeDriverSelectionPolicy.Mode.DISABLED) {
+                        if (androidAutoPick != null) {
+                            val devName = cands.deviceFor(androidAutoPick)?.name ?: androidAutoPick
+                            connectToNativeDevice(androidAutoPick, devName, connectedMacs, explicit = true, fromPlan = true)
                         } else {
-                            connectToNativeDevice(mac, devName, connectedMacs, explicit = true, fromPlan = true)
+                            showNativeAaDeviceSelector(autoCountdown = false, androidOnly = true)
                         }
-                    }
-
-                    if (appSettings.nativeDriverSelectionMode == NativeDriverSelectionPolicy.Mode.DISABLED) {
-                        if (autoTargetMac != null) {
-                            connectAutoTarget(autoTargetMac)
-                        } else {
-                            // AapService drops a poke with no MAC, so this branch used to be a
-                            // toast and nothing else. Ask which phone instead, which is what
-                            // this button did before the selector existed.
-                            showNativeAaDeviceSelector(autoCountdown = false)
-                        }
-                    } else if (!shouldShow && autoTargetMac != null) {
-                        connectAutoTarget(autoTargetMac)
+                    } else if (!shouldShow && androidAutoPick != null) {
+                        val devName = cands.deviceFor(androidAutoPick)?.name ?: androidAutoPick
+                        connectToNativeDevice(androidAutoPick, devName, connectedMacs, explicit = true, fromPlan = true)
                     } else {
-                        showNativeAaDeviceSelector(autoCountdown = false)
+                        showNativeAaDeviceSelector(autoCountdown = false, androidOnly = true)
                     }
                 }
             }
-            WifiLauncherMode.MANUAL -> { // Manual (0) -> Open List
-                val controller = findNavController()
-                if (controller.currentDestination?.id == R.id.homeFragment) {
-                    controller.navigate(R.id.action_homeFragment_to_networkListFragment)
-                }
-            }
+            WifiLauncherMode.MANUAL -> openNetworkList()
         }
     }
 
@@ -2817,7 +3053,6 @@ class HomeFragment : Fragment() {
         val autoTargetMac = when {
             connectedMacs.size == 1 -> connectedMacs.first()
             else -> WakePlanPolicy.autoPick(plan, connectedMacs)
-                ?: carPlayKnownMacs.firstOrNull { mac -> targetList.any { it.address.equals(mac, ignoreCase = true) } }
         }
 
         if (shouldShow) {
@@ -2826,20 +3061,25 @@ class HomeFragment : Fragment() {
         } else if (mode == NativeDriverSelectionPolicy.Mode.AUTO && autoTargetMac != null) {
             val targetDev = cands.deviceFor(autoTargetMac)
             val devName = targetDev?.name ?: autoTargetMac
-            AppLog.i("HomeFragment: Unambiguous driver ($devName) - auto-connecting directly without prompt")
-            if (targetDev != null && detectDriverPlatform(targetDev, appSettings, carPlayWirelessEnabled, carPlayKnownMacs) ==
-                com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.DriverPlatformPolicy.Platform.CARPLAY
-            ) {
-                connectToCarPlayDevice(autoTargetMac, devName)
-            } else {
-                connectToNativeDevice(autoTargetMac, devName, connectedMacs, explicit = false)
+            val isCarPlayPhone = targetDev != null &&
+                detectDriverPlatform(targetDev, appSettings, carPlayWirelessEnabled, carPlayKnownMacs) ==
+                DriverPlatformPolicy.Platform.CARPLAY
+            if (isCarPlayPhone) {
+                if (autoTargetMac in connectedMacs) {
+                    AppLog.i("HomeFragment: Connected CarPlay driver ($devName) - auto-connecting")
+                    connectToCarPlayDevice(autoTargetMac, devName)
+                    return true
+                }
+                return false
             }
+            AppLog.i("HomeFragment: Unambiguous driver ($devName) - auto-connecting directly without prompt")
+            connectToNativeDevice(autoTargetMac, devName, connectedMacs, explicit = false)
             return true
         }
         return false
     }
 
-    private fun showNativeAaDeviceSelector(autoCountdown: Boolean = false) {
+    private fun showNativeAaDeviceSelector(autoCountdown: Boolean = false, androidOnly: Boolean = false) {
         if (!isAdded) return
         if (ExternalBtTransportPolicy.usesExternalModule(NativeAaHandshakeManager.transportRoute(requireContext()))) {
             AppLog.i("HomeFragment: Android Bluetooth driver selection does not apply to the external-module route")
@@ -2864,7 +3104,7 @@ class HomeFragment : Fragment() {
         } else ""
         val combinedProvenMacs = if (carPlayKnownMacs.isEmpty()) appSettings.nativeProvenPhones
             else appSettings.nativeProvenPhones + carPlayKnownMacs
-        val showPlatformTag = carPlayWirelessEnabled && appSettings.showsAndroidAuto()
+        val showPlatformTag = !androidOnly && carPlayWirelessEnabled && appSettings.showsAndroidAuto()
         val preferredMac = appSettings.nativePhonesList.firstOrNull().orEmpty()
         val lastUsedMac = appSettings.lastConnectedNativeMac
         val cands = BluetoothHelper.driverCandidates(
@@ -2883,7 +3123,14 @@ class HomeFragment : Fragment() {
         val connectedMacs = cands.connectedAll.map { it.address }
         val presenceReadable = cands.presenceReadable
 
-        val likelyPhones = cands.offered
+        val likelyPhones = if (androidOnly) {
+            cands.offered.filter { dev ->
+                detectDriverPlatform(dev, appSettings, carPlayWirelessEnabled, carPlayKnownMacs) ==
+                    DriverPlatformPolicy.Platform.ANDROID_AUTO
+            }
+        } else {
+            cands.offered
+        }
         var showAllDevices = likelyPhones.isEmpty()
         val initialCandidates = if (showAllDevices) bondedDevices else likelyPhones
 
@@ -3041,7 +3288,10 @@ class HomeFragment : Fragment() {
         }
 
         val dialog = MaterialAlertDialogBuilder(requireContext(), R.style.DarkAlertDialog)
-            .setTitle(R.string.driver_selection_dialog_title)
+            .setTitle(
+                if (androidOnly) R.string.driver_selection_dialog_title_android
+                else R.string.driver_selection_dialog_title
+            )
             .setView(dialogView)
             .setNegativeButton(R.string.cancel) { d, _ ->
                 cancelDriverSelection()
@@ -3159,6 +3409,8 @@ class HomeFragment : Fragment() {
         explicit: Boolean,
         fromPlan: Boolean = false,
     ) {
+        suppressCarPlayForAndroidAuto()
+        ConnectionStageTracker.reportPeerName(name)
         val reachable = NativeDriverSelectionPolicy.connectUiIsImmediate(mac, connectedMacs)
         AppLog.i("HomeFragment: Connecting to Native-AA device: $name ($mac), btConnected=$reachable")
         // Without a status text the indicator falls back to "Android Auto is starting", which is the
@@ -3169,7 +3421,8 @@ class HomeFragment : Fragment() {
             "Native-AA driver: $name",
             MainActivity.ConnectionUiMode.PILL_THEN_OVERLAY,
             statusText,
-            statusTextIsWakeClaim = !reachable
+            statusTextIsWakeClaim = !reachable,
+            protocol = MainActivity.AutoConnectProtocol.ANDROID_AUTO,
         )
         val intent = Intent(requireContext(), AapService::class.java).apply {
             action = AapService.ACTION_NATIVE_AA_POKE
@@ -3201,25 +3454,41 @@ class HomeFragment : Fragment() {
     }
 
     private fun connectToCarPlayDevice(mac: String, name: String) {
-        val ctx = requireContext()
-        AppLog.i("HomeFragment: Connecting to Wireless CarPlay device: $name ($mac)")
-        (requireActivity() as? MainActivity)?.beginAutoConnect(
-            "Wireless CarPlay: $name",
-            MainActivity.ConnectionUiMode.PILL_THEN_OVERLAY,
-            getString(R.string.connecting_driver_carplay, name),
-        )
-        // Keep Android Auto quiet while the chosen iPhone connects (do not defer CarPlay itself).
-        ContextCompat.startForegroundService(
-            ctx,
-            Intent(ctx, AapService::class.java).apply {
-                action = AapService.ACTION_NATIVE_AA_CANCEL_POKE
-                putExtra(AapService.EXTRA_DEFER_CARPLAY, false)
-            },
-        )
-        val svc = AapService.instance
-        if (svc != null) {
+        ensureCarPlayLocationThen {
+            val ctx = requireContext()
+            AppLog.i("HomeFragment: Connecting to Wireless CarPlay device: $name ($mac)")
+            suppressAndroidAutoForCarPlay()
+            CarPlayStatusTracker.beginConnecting(name)
+            (requireActivity() as? MainActivity)?.beginAutoConnect(
+                "Wireless CarPlay: $name",
+                MainActivity.ConnectionUiMode.PILL_THEN_OVERLAY,
+                getString(R.string.connecting_driver_carplay, name),
+                protocol = MainActivity.AutoConnectProtocol.CARPLAY,
+            )
+            val svc = AapService.instance
+            if (svc == null) {
+                CarPlayStatusTracker.clearConnecting()
+                (activity as? MainActivity)?.suppressAutoConnectUiFor(MainActivity.AutoConnectProtocol.ANDROID_AUTO)
+                ToastUtils.showToast(ctx, R.string.carplay_wireless_start_failed, Toast.LENGTH_SHORT, force = true)
+                renderHome()
+                return@ensureCarPlayLocationThen
+            }
             viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-                svc.carPlayWirelessManager?.connectToPhone(mac)
+                val started = svc.carPlayWirelessManager?.connectToPhone(mac) == true
+                withContext(Dispatchers.Main) {
+                    if (!isAdded) return@withContext
+                    if (!started) {
+                        CarPlayStatusTracker.clearConnecting()
+                        (activity as? MainActivity)?.suppressAutoConnectUiFor(MainActivity.AutoConnectProtocol.ANDROID_AUTO)
+                        ToastUtils.showToast(
+                            requireContext(),
+                            R.string.carplay_wireless_start_failed,
+                            Toast.LENGTH_SHORT,
+                            force = true,
+                        )
+                    }
+                    renderHome()
+                }
             }
         }
     }

@@ -332,7 +332,7 @@ class CustomizationFragment : Fragment() {
                 R.string.btn_color_usb,
                 settings.customUsbButtonColor,
                 R.drawable.ic_usb_white,
-                Connection.USB
+                Connection.ANDROID_AUTO
             ) { color ->
                 settings.customUsbButtonColor = color
             }
@@ -343,7 +343,7 @@ class CustomizationFragment : Fragment() {
                 R.string.btn_color_wifi,
                 settings.customWifiButtonColor,
                 R.drawable.ic_network_wifi_white,
-                Connection.WIFI
+                Connection.ANDROID_AUTO
             ) { color ->
                 settings.customWifiButtonColor = color
             }
@@ -886,8 +886,8 @@ class CustomizationFragment : Fragment() {
 
         // The row's dot shows the color as picked, even when the night turns the buttons gray.
         indicatorSelfMode?.background = colorSample(ctx, settings.customSelfModeButtonColor, Connection.SELF, 12f)
-        indicatorUsb?.background = colorSample(ctx, settings.customUsbButtonColor, Connection.USB, 12f)
-        indicatorWifi?.background = colorSample(ctx, settings.customWifiButtonColor, Connection.WIFI, 12f)
+        indicatorUsb?.background = colorSample(ctx, settings.customUsbButtonColor, Connection.ANDROID_AUTO, 12f)
+        indicatorWifi?.background = colorSample(ctx, settings.customWifiButtonColor, Connection.ANDROID_AUTO, 12f)
 
         // Hide color customization rows for unchecked connection modes
         rowColorSelfMode?.visibility = if (showsSelf) View.VISIBLE else View.GONE

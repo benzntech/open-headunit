@@ -5,7 +5,6 @@ import com.andrerinas.openheadunit.main.HomePrimaryPolicy
 import com.andrerinas.openheadunit.main.HomePrimaryPolicy.Connection
 import com.andrerinas.openheadunit.main.HomePrimaryPolicy.Status
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 
 class HomeUiHelperDongleLabelsTest {
@@ -17,34 +16,25 @@ class HomeUiHelperDongleLabelsTest {
     )
 
     @Test
-    fun `usb ready uses cable labels when dongle option is off`() {
-        val d = decision(Connection.USB, Status.READY)
-        assertEquals(R.string.home_kicker_cable, HomeUiHelper.kickerRes(d, usbAsWireless = false))
-        assertEquals(R.string.home_subtitle_usb, HomeUiHelper.subtitleRes(d, usbAsWireless = false))
-        assertEquals(R.string.home_action_connect_usb, HomeUiHelper.actionRes(d, usbAsWireless = false))
+    fun `android auto ready uses explicit platform label`() {
+        val d = decision(Connection.ANDROID_AUTO, Status.READY)
+        assertEquals(R.string.projection_platform_android_auto, HomeUiHelper.kickerRes(d))
+        assertEquals(R.string.home_subtitle_usb_or_wireless_ready, HomeUiHelper.subtitleRes(d))
+        assertEquals(R.string.home_action_connect_android_auto, HomeUiHelper.actionRes(d))
     }
 
     @Test
-    fun `usb ready avoids repeating wireless labels when dongle option is on`() {
-        val d = decision(Connection.USB, Status.READY)
-        assertEquals(R.string.home_kicker_active, HomeUiHelper.kickerRes(d, usbAsWireless = true))
-        assertNull(HomeUiHelper.subtitleRes(d, usbAsWireless = true))
-        assertEquals(R.string.home_action_connect_now, HomeUiHelper.actionRes(d, usbAsWireless = true))
+    fun `carplay ready uses explicit platform label`() {
+        val d = decision(Connection.CARPLAY, Status.READY)
+        assertEquals(R.string.category_carplay, HomeUiHelper.kickerRes(d))
+        assertEquals(R.string.home_subtitle_usb_or_wireless_ready, HomeUiHelper.subtitleRes(d))
+        assertEquals(R.string.home_action_connect_carplay, HomeUiHelper.actionRes(d))
     }
 
     @Test
-    fun `usb active session shows wirelessly subtitle when dongle option is on`() {
-        val d = decision(Connection.USB, Status.ACTIVE_SESSION)
-        assertEquals(R.string.home_kicker_active, HomeUiHelper.kickerRes(d, usbAsWireless = true))
-        assertEquals(R.string.home_subtitle_usb_dongle, HomeUiHelper.subtitleRes(d, usbAsWireless = true))
-        assertEquals(R.string.home_action_back_to_android_auto, HomeUiHelper.actionRes(d, usbAsWireless = true))
-    }
-
-    @Test
-    fun `wifi labels are unaffected by dongle option`() {
-        val d = decision(Connection.WIFI, Status.READY)
-        assertEquals(R.string.home_kicker_wireless, HomeUiHelper.kickerRes(d, usbAsWireless = true))
-        assertEquals(R.string.home_subtitle_wifi, HomeUiHelper.subtitleRes(d, usbAsWireless = true))
-        assertEquals(R.string.home_action_connect_wifi, HomeUiHelper.actionRes(d, usbAsWireless = true))
+    fun `active session offers Return action`() {
+        val d = decision(Connection.ANDROID_AUTO, Status.ACTIVE_SESSION)
+        assertEquals(R.string.connected, HomeUiHelper.kickerRes(d))
+        assertEquals(R.string.home_action_return, HomeUiHelper.actionRes(d))
     }
 }

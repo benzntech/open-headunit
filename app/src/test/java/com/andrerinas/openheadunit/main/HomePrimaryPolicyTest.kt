@@ -6,7 +6,9 @@ import com.andrerinas.openheadunit.main.HomePrimaryPolicy.Input
 import com.andrerinas.openheadunit.main.HomePrimaryPolicy.Status
 import com.andrerinas.openheadunit.main.HomePrimaryPolicy.TileState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomePrimaryPolicyTest {
@@ -21,58 +23,75 @@ class HomePrimaryPolicyTest {
         sessionConnection: Connection? = null,
         stage: ConnectionStage? = null,
         attemptConnection: Connection? = null,
+        carPlayConnecting: Boolean = false,
+        carPlayListening: Boolean = false,
     ) = Input(
-        chosen, lastConnection, usbPhoneDetected, sessionActive, reconnectTarget, wifiScanning, sessionConnection, stage,
-        attemptConnection
+        chosen = chosen,
+        lastConnection = lastConnection,
+        usbPhoneDetected = usbPhoneDetected,
+        sessionActive = sessionActive,
+        reconnectTarget = reconnectTarget,
+        wifiScanning = wifiScanning,
+        sessionConnection = sessionConnection,
+        stage = stage,
+        attemptConnection = attemptConnection,
+        carPlayConnecting = carPlayConnecting,
+        carPlayListening = carPlayListening,
     )
 
     @Test
-    fun `nothing chosen and no history starts with USB and keeps the rest on the bar`() {
+    fun `nothing chosen and no history starts with Android Auto, keeps all platforms on dock, and shows dual actions`() {
         val decision = HomePrimaryPolicy.decide(input())
-        assertEquals(Connection.USB, decision.primary)
+        assertEquals(Connection.ANDROID_AUTO, decision.primary)
         assertEquals(Status.READY, decision.status)
-        assertEquals(listOf(Connection.WIFI, Connection.SELF), decision.barConnections)
+        assertTrue(decision.showDualPlatformActions)
+        assertEquals(listOf(Connection.ANDROID_AUTO, Connection.CARPLAY, Connection.SELF), decision.barConnections)
     }
 
     @Test
-    fun `the last connection is the main button when nothing is plugged in`() {
-        val decision = HomePrimaryPolicy.decide(input(lastConnection = Connection.WIFI))
-        assertEquals(Connection.WIFI, decision.primary)
-        assertEquals(listOf(Connection.USB, Connection.SELF), decision.barConnections)
+    fun `the last connection is primary when idle`() {
+        val decision = HomePrimaryPolicy.decide(input(lastConnection = Connection.CARPLAY))
+        assertEquals(Connection.CARPLAY, decision.primary)
+        assertTrue(decision.showDualPlatformActions)
+        assertEquals(listOf(Connection.ANDROID_AUTO, Connection.CARPLAY, Connection.SELF), decision.barConnections)
     }
 
     @Test
-    fun `a phone on the cable wins over a wireless history`() {
+    fun `a phone on USB favors Android Auto over CarPlay history`() {
         val decision = HomePrimaryPolicy.decide(
-            input(lastConnection = Connection.WIFI, usbPhoneDetected = true)
+            input(lastConnection = Connection.CARPLAY, usbPhoneDetected = true)
         )
-        assertEquals(Connection.USB, decision.primary)
+        assertEquals(Connection.ANDROID_AUTO, decision.primary)
         assertEquals(Status.PHONE_DETECTED, decision.status)
+        assertTrue(decision.showDualPlatformActions)
     }
 
     @Test
-    fun `a phone on the cable is ignored when USB is not a chosen mode`() {
+    fun `a phone on the cable is ignored when Android Auto is not enabled`() {
         val decision = HomePrimaryPolicy.decide(
-            input(chosen = setOf(Connection.WIFI), usbPhoneDetected = true)
+            input(chosen = setOf(Connection.CARPLAY), usbPhoneDetected = true)
         )
-        assertEquals(Connection.WIFI, decision.primary)
+        assertEquals(Connection.CARPLAY, decision.primary)
         assertEquals(Status.READY, decision.status)
+        assertFalse(decision.showDualPlatformActions)
     }
 
     @Test
     fun `connections the user did not choose never reach the bar`() {
-        val decision = HomePrimaryPolicy.decide(input(chosen = setOf(Connection.USB)))
-        assertEquals(Connection.USB, decision.primary)
-        assertEquals(emptyList<Connection>(), decision.barConnections)
+        val decision = HomePrimaryPolicy.decide(input(chosen = setOf(Connection.ANDROID_AUTO)))
+        assertEquals(Connection.ANDROID_AUTO, decision.primary)
+        assertEquals(listOf(Connection.ANDROID_AUTO), decision.barConnections)
+        assertFalse(decision.showDualPlatformActions)
     }
 
     @Test
     fun `a last connection that is no longer chosen falls back to the first chosen one`() {
         val decision = HomePrimaryPolicy.decide(
-            input(chosen = setOf(Connection.WIFI, Connection.SELF), lastConnection = Connection.USB)
+            input(chosen = setOf(Connection.CARPLAY, Connection.SELF), lastConnection = Connection.ANDROID_AUTO)
         )
-        assertEquals(Connection.WIFI, decision.primary)
-        assertEquals(listOf(Connection.SELF), decision.barConnections)
+        assertEquals(Connection.CARPLAY, decision.primary)
+        assertEquals(listOf(Connection.CARPLAY, Connection.SELF), decision.barConnections)
+        assertFalse(decision.showDualPlatformActions)
     }
 
     @Test
@@ -80,109 +99,116 @@ class HomePrimaryPolicyTest {
         val decision = HomePrimaryPolicy.decide(input(chosen = setOf(Connection.SELF)))
         assertEquals(Connection.SELF, decision.primary)
         assertEquals(Status.READY, decision.status)
+        assertFalse(decision.showDualPlatformActions)
     }
 
     @Test
-    fun `an active session always offers the way back to Android Auto`() {
+    fun `an active session focuses on the active platform and hides dual idle actions`() {
         for (primary in Connection.values()) {
             val decision = HomePrimaryPolicy.decide(
-                input(chosen = setOf(primary), sessionActive = true, usbPhoneDetected = true, wifiScanning = true)
+                input(
+                    chosen = setOf(Connection.ANDROID_AUTO, Connection.CARPLAY, Connection.SELF),
+                    sessionActive = true,
+                    sessionConnection = primary,
+                    usbPhoneDetected = true,
+                    wifiScanning = true,
+                )
             )
+            assertEquals(primary, decision.primary)
             assertEquals(Status.ACTIVE_SESSION, decision.status)
+            assertFalse(decision.showDualPlatformActions)
         }
     }
 
     @Test
     fun `the countdown names the connection it is about to try`() {
         val decision = HomePrimaryPolicy.decide(
-            input(lastConnection = Connection.USB, usbPhoneDetected = true, reconnectTarget = Connection.WIFI)
+            input(lastConnection = Connection.ANDROID_AUTO, usbPhoneDetected = true, reconnectTarget = Connection.CARPLAY)
         )
-        assertEquals(Connection.WIFI, decision.primary)
+        assertEquals(Connection.CARPLAY, decision.primary)
         assertEquals(Status.RECONNECTING, decision.status)
+        assertFalse(decision.showDualPlatformActions)
     }
 
     @Test
-    fun `a countdown towards a mode that is not chosen leaves every chosen one on the bar`() {
-        val decision = HomePrimaryPolicy.decide(
-            input(chosen = setOf(Connection.USB), reconnectTarget = Connection.SELF)
-        )
-        assertEquals(Connection.SELF, decision.primary)
-        assertEquals(listOf(Connection.USB), decision.barConnections)
-    }
-
-    @Test
-    fun `searching only shows on the wireless button`() {
+    fun `searching only shows on Android Auto`() {
         assertEquals(
             Status.SEARCHING,
-            HomePrimaryPolicy.decide(input(lastConnection = Connection.WIFI, wifiScanning = true)).status
+            HomePrimaryPolicy.decide(input(lastConnection = Connection.ANDROID_AUTO, wifiScanning = true)).status
         )
         assertEquals(
             Status.READY,
-            HomePrimaryPolicy.decide(input(lastConnection = Connection.USB, wifiScanning = true)).status
+            HomePrimaryPolicy.decide(input(lastConnection = Connection.CARPLAY, wifiScanning = true)).status
         )
     }
 
     @Test
-    fun `a wireless bring-up takes the card and names its step`() {
+    fun `an Android Auto bring-up takes the card, hides dual idle actions, and marks its dock tile`() {
         val decision = HomePrimaryPolicy.decide(
-            input(lastConnection = Connection.USB, stage = ConnectionStage.SECURING)
+            input(lastConnection = Connection.CARPLAY, stage = ConnectionStage.SECURING)
         )
-        assertEquals(Connection.WIFI, decision.primary)
+        assertEquals(Connection.ANDROID_AUTO, decision.primary)
         assertEquals(Status.CONNECTING, decision.status)
         assertEquals(ConnectionStage.SECURING, decision.stage)
-        assertEquals(TileState.CONNECTING, decision.tiles[Connection.WIFI])
-        assertEquals(TileState.IDLE, decision.tiles[Connection.USB])
+        assertFalse(decision.showDualPlatformActions)
+        assertEquals(TileState.CONNECTING, decision.tiles[Connection.ANDROID_AUTO])
+        assertEquals(TileState.IDLE, decision.tiles[Connection.CARPLAY])
     }
 
     @Test
-    fun `switching a phone over the cable is a USB bring-up`() {
+    fun `switching a phone over USB cable is an Android Auto bring-up`() {
         val decision = HomePrimaryPolicy.decide(
-            input(lastConnection = Connection.WIFI, stage = ConnectionStage.USB_SWITCHING)
+            input(lastConnection = Connection.CARPLAY, stage = ConnectionStage.USB_SWITCHING)
         )
-        assertEquals(Connection.USB, decision.primary)
+        assertEquals(Connection.ANDROID_AUTO, decision.primary)
         assertEquals(Status.CONNECTING, decision.status)
-        assertEquals(TileState.CONNECTING, decision.tiles[Connection.USB])
+        assertEquals(TileState.CONNECTING, decision.tiles[Connection.ANDROID_AUTO])
     }
 
     @Test
-    fun `a cable connection being secured stays on the USB card`() {
+    fun `CarPlay connecting focuses hero card on CarPlay even while AA is passively listening`() {
         val decision = HomePrimaryPolicy.decide(
             input(
-                lastConnection = Connection.WIFI,
-                stage = ConnectionStage.SECURING,
-                attemptConnection = Connection.USB
+                lastConnection = Connection.ANDROID_AUTO,
+                stage = ConnectionStage.ARMED,
+                carPlayConnecting = true,
             )
         )
-        assertEquals(Connection.USB, decision.primary)
+        assertEquals(Connection.CARPLAY, decision.primary)
         assertEquals(Status.CONNECTING, decision.status)
-        assertEquals(TileState.CONNECTING, decision.tiles[Connection.USB])
-        assertEquals(TileState.IDLE, decision.tiles[Connection.WIFI])
+        assertNull(decision.stage)
+        assertFalse(decision.showDualPlatformActions)
+        assertEquals(TileState.CONNECTING, decision.tiles[Connection.CARPLAY])
+        assertEquals(TileState.IDLE, decision.tiles[Connection.ANDROID_AUTO])
+        assertTrue(HomePrimaryPolicy.homeTellsBringUp(decision, cardOnScreen = true))
+        assertFalse(HomePrimaryPolicy.homeTellsBringUp(decision, cardOnScreen = false))
     }
 
     @Test
     fun `a bring-up outranks the countdown it came from`() {
         val decision = HomePrimaryPolicy.decide(
-            input(reconnectTarget = Connection.WIFI, stage = ConnectionStage.PHONE_JOINING)
+            input(reconnectTarget = Connection.ANDROID_AUTO, stage = ConnectionStage.PHONE_JOINING)
         )
         assertEquals(Status.CONNECTING, decision.status)
     }
 
     @Test
-    fun `listening for the phone keeps the button and only names the step`() {
+    fun `listening for the phone keeps idle state and names the AA step`() {
         for (stage in listOf(ConnectionStage.ARMED, ConnectionStage.WAITING_FOR_PHONE, ConnectionStage.SEARCHING)) {
-            val decision = HomePrimaryPolicy.decide(input(lastConnection = Connection.WIFI, stage = stage))
+            val decision = HomePrimaryPolicy.decide(input(lastConnection = Connection.ANDROID_AUTO, stage = stage))
             assertEquals(Status.WAITING, decision.status)
             assertEquals(stage, decision.stage)
-            assertEquals(TileState.IDLE, decision.tiles[Connection.WIFI])
+            assertEquals(TileState.IDLE, decision.tiles[Connection.ANDROID_AUTO])
+            assertTrue(decision.showDualPlatformActions)
         }
     }
 
     @Test
-    fun `listening on the wireless side says nothing on a USB card`() {
+    fun `listening on AA says nothing when CarPlay is primary`() {
         val decision = HomePrimaryPolicy.decide(
-            input(lastConnection = Connection.USB, stage = ConnectionStage.ARMED)
+            input(lastConnection = Connection.CARPLAY, stage = ConnectionStage.ARMED)
         )
-        assertEquals(Connection.USB, decision.primary)
+        assertEquals(Connection.CARPLAY, decision.primary)
         assertEquals(Status.READY, decision.status)
         assertNull(decision.stage)
     }
@@ -190,16 +216,16 @@ class HomePrimaryPolicyTest {
     @Test
     fun `any USB device being attached is no bring-up`() {
         val decision = HomePrimaryPolicy.decide(
-            input(lastConnection = Connection.USB, stage = ConnectionStage.USB_ATTACHED)
+            input(lastConnection = Connection.ANDROID_AUTO, stage = ConnectionStage.USB_ATTACHED)
         )
         assertEquals(Status.WAITING, decision.status)
-        assertEquals(TileState.IDLE, decision.tiles[Connection.USB])
+        assertEquals(TileState.IDLE, decision.tiles[Connection.ANDROID_AUTO])
     }
 
     @Test
     fun `a phone named on the cable wins over the attached step`() {
         val decision = HomePrimaryPolicy.decide(
-            input(lastConnection = Connection.USB, usbPhoneDetected = true, stage = ConnectionStage.USB_ATTACHED)
+            input(lastConnection = Connection.ANDROID_AUTO, usbPhoneDetected = true, stage = ConnectionStage.USB_ATTACHED)
         )
         assertEquals(Status.PHONE_DETECTED, decision.status)
     }
@@ -208,13 +234,13 @@ class HomePrimaryPolicyTest {
     fun `a running session leaves no step on the card even if the tracker kept one`() {
         val decision = HomePrimaryPolicy.decide(
             input(
-                lastConnection = Connection.USB,
+                lastConnection = Connection.ANDROID_AUTO,
                 sessionActive = true,
-                sessionConnection = Connection.WIFI,
+                sessionConnection = Connection.ANDROID_AUTO,
                 stage = ConnectionStage.STARTING_PROJECTION
             )
         )
-        assertEquals(Connection.WIFI, decision.primary)
+        assertEquals(Connection.ANDROID_AUTO, decision.primary)
         assertEquals(Status.ACTIVE_SESSION, decision.status)
         assertNull(decision.stage)
     }
@@ -233,8 +259,8 @@ class HomePrimaryPolicyTest {
     }
 
     @Test
-    fun `a scan during the stack's own WiFi search keeps the step and Cancel on the card`() {
-        val searching = input(lastConnection = Connection.WIFI, stage = ConnectionStage.SEARCHING)
+    fun `a scan during the stack's own WiFi search keeps the step on the card`() {
+        val searching = input(lastConnection = Connection.ANDROID_AUTO, stage = ConnectionStage.SEARCHING)
         val withScan = HomePrimaryPolicy.decide(searching.copy(wifiScanning = true))
         val withoutScan = HomePrimaryPolicy.decide(searching)
         assertEquals(Status.WAITING, withScan.status)
@@ -245,25 +271,15 @@ class HomePrimaryPolicyTest {
     @Test
     fun `a scan with no bring-up behind it is still a search the user can repeat`() {
         val decision = HomePrimaryPolicy.decide(
-            input(lastConnection = Connection.WIFI, wifiScanning = true, stage = ConnectionStage.USB_ATTACHED)
+            input(lastConnection = Connection.ANDROID_AUTO, wifiScanning = true, stage = ConnectionStage.USB_ATTACHED)
         )
         assertEquals(Status.SEARCHING, decision.status)
     }
 
     @Test
-    fun `the pill comes back when the card's step belongs to another connection`() {
-        // The HP Slate case: the card stands for USB while the stack searches over WiFi.
-        val decision = HomePrimaryPolicy.decide(
-            input(lastConnection = Connection.USB, wifiScanning = true, stage = ConnectionStage.SEARCHING)
-        )
-        assertEquals(Connection.USB, decision.primary)
-        assertEquals(false, HomePrimaryPolicy.homeTellsBringUp(decision, cardOnScreen = true))
-    }
-
-    @Test
     fun `the pill comes back on a page without the card`() {
         val decision = HomePrimaryPolicy.decide(
-            input(lastConnection = Connection.WIFI, stage = ConnectionStage.WAKING_PHONE)
+            input(lastConnection = Connection.ANDROID_AUTO, stage = ConnectionStage.WAKING_PHONE)
         )
         assertEquals(true, HomePrimaryPolicy.homeTellsBringUp(decision, cardOnScreen = true))
         assertEquals(false, HomePrimaryPolicy.homeTellsBringUp(decision, cardOnScreen = false))
@@ -276,45 +292,31 @@ class HomePrimaryPolicyTest {
     }
 
     @Test
-    fun `with no mode chosen the bar on a second page still carries the card's connection`() {
-        val decision = HomePrimaryPolicy.decide(input(lastConnection = Connection.WIFI))
+    fun `bar always keeps every enabled platform entry point regardless of page count`() {
+        val decision = HomePrimaryPolicy.decide(input())
         assertEquals(
-            listOf(Connection.USB, Connection.SELF, Connection.WIFI),
+            listOf(Connection.ANDROID_AUTO, Connection.CARPLAY, Connection.SELF),
+            HomePrimaryPolicy.barConnections(decision, emptySet(), carriesEveryConnection = false)
+        )
+        assertEquals(
+            listOf(Connection.ANDROID_AUTO, Connection.CARPLAY, Connection.SELF),
             HomePrimaryPolicy.barConnections(decision, emptySet(), carriesEveryConnection = true)
         )
     }
 
     @Test
-    fun `a single page leaves the card's connection off the bar`() {
-        val decision = HomePrimaryPolicy.decide(input())
-        assertEquals(
-            listOf(Connection.WIFI, Connection.SELF),
-            HomePrimaryPolicy.barConnections(decision, emptySet(), carriesEveryConnection = false)
-        )
-    }
-
-    @Test
-    fun `the bar never carries a connection the user did not choose`() {
-        val chosen = setOf(Connection.USB)
-        val decision = HomePrimaryPolicy.decide(input(chosen = chosen, reconnectTarget = Connection.WIFI))
-        assertEquals(Connection.WIFI, decision.primary)
-        assertEquals(listOf(Connection.USB), HomePrimaryPolicy.barConnections(decision, chosen, carriesEveryConnection = true))
-    }
-
-    @Test
-    fun `a chosen connection on the card joins the bar once`() {
-        val chosen = setOf(Connection.USB, Connection.WIFI)
-        val decision = HomePrimaryPolicy.decide(input(chosen = chosen))
-        assertEquals(
-            listOf(Connection.WIFI, Connection.USB),
-            HomePrimaryPolicy.barConnections(decision, chosen, carriesEveryConnection = true)
-        )
+    fun `CarPlay connecting hides floating pill while hero card is on screen`() {
+        val decision = HomePrimaryPolicy.decide(input(carPlayConnecting = true))
+        assertEquals(Connection.CARPLAY, decision.primary)
+        assertEquals(Status.CONNECTING, decision.status)
+        assertEquals(true, HomePrimaryPolicy.homeTellsBringUp(decision, cardOnScreen = true))
+        assertEquals(false, HomePrimaryPolicy.homeTellsBringUp(decision, cardOnScreen = false))
     }
 
     @Test
     fun `the countdown towards the connection that is listening hides the pill`() {
         val decision = HomePrimaryPolicy.decide(
-            input(lastConnection = Connection.WIFI, reconnectTarget = Connection.WIFI, stage = ConnectionStage.SEARCHING)
+            input(lastConnection = Connection.ANDROID_AUTO, reconnectTarget = Connection.ANDROID_AUTO, stage = ConnectionStage.SEARCHING)
         )
         assertEquals(Status.RECONNECTING, decision.status)
         assertNull(decision.stage)
@@ -323,27 +325,12 @@ class HomePrimaryPolicyTest {
     }
 
     @Test
-    fun `once the countdown is cancelled the card keeps telling the step with its own Cancel`() {
+    fun `once the countdown is cancelled the card keeps telling the step`() {
         val decision = HomePrimaryPolicy.decide(
-            input(lastConnection = Connection.WIFI, stage = ConnectionStage.SEARCHING)
+            input(lastConnection = Connection.ANDROID_AUTO, stage = ConnectionStage.SEARCHING)
         )
         assertEquals(Status.WAITING, decision.status)
         assertEquals(ConnectionStage.SEARCHING, decision.stage)
         assertEquals(true, HomePrimaryPolicy.homeTellsBringUp(decision, cardOnScreen = true))
-    }
-
-    @Test
-    fun `a countdown towards another connection leaves the step to the pill`() {
-        val decision = HomePrimaryPolicy.decide(
-            input(reconnectTarget = Connection.USB, stage = ConnectionStage.SEARCHING)
-        )
-        assertEquals(Status.RECONNECTING, decision.status)
-        assertEquals(false, HomePrimaryPolicy.homeTellsBringUp(decision, cardOnScreen = true))
-    }
-
-    @Test
-    fun `a countdown with nothing running tells no bring-up`() {
-        val decision = HomePrimaryPolicy.decide(input(reconnectTarget = Connection.WIFI))
-        assertEquals(false, HomePrimaryPolicy.homeTellsBringUp(decision, cardOnScreen = true))
     }
 }

@@ -15,6 +15,7 @@
     <item name="home_wifi_meta_fit" type="id" />
     <!-- The card width the main button dropped its icon at. -->
     <item name="home_action_icon_fit" type="id" />
+    <item name="home_secondary_action_icon_fit" type="id" />
     <item name="home_tile_shine_detach" type="id" />
     <!-- The favorite apps' own page, on a screen too small for them beside the main button. -->
     <item name="home_page_apps" type="id" />

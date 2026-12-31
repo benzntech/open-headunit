@@ -3,26 +3,27 @@ package com.andrerinas.openheadunit.main
 import com.andrerinas.openheadunit.connection.ConnectionStage
 
 /**
- * Which connection the home screen's main button stands for, what it says about it, and which
- * connections are left for the driver bar.
+ * Which platform/mode the home screen's hero card focuses on, what it says about it, and which
+ * entry tiles appear on the dock.
  *
- * The main button replaced a grid of equal buttons, so getting this wrong hides the one the user
- * needs behind the bar. Pure, so every combination is a unit test rather than a head unit.
+ * Layman-first model: Android Auto (both USB and Wireless) and Apple CarPlay (both USB and Wireless)
+ * are presented as platform entry points rather than raw transport names, with Self Mode as a
+ * secondary tile. Pure, so every combination is a unit test rather than a head unit.
  */
 object HomePrimaryPolicy {
 
-    /** In the order the bar lists them. */
-    enum class Connection { USB, WIFI, SELF }
+    /** In the order the dock bar lists them. */
+    enum class Connection { ANDROID_AUTO, CARPLAY, SELF }
 
     enum class Status {
-        /** A projection is running: the button only has to take the user back to it. */
+        /** A projection is running: the card focuses on the active platform + device with Return / Disconnect. */
         ACTIVE_SESSION,
-        /** A connection is on its way: the card names the step and offers to stop it. */
+        /** A connection is on its way: the card names the platform + device and offers to cancel it. */
         CONNECTING,
         /** The auto-connect delay is counting down towards [Decision.primary]. */
         RECONNECTING,
         SEARCHING,
-        /** The stack is listening for the phone on [Decision.primary]; nothing is on its way yet. */
+        /** The stack is listening for the phone; nothing is on its way yet. */
         WAITING,
         PHONE_DETECTED,
         READY,
@@ -32,7 +33,7 @@ object HomePrimaryPolicy {
     enum class TileState { IDLE, CONNECTING, ACTIVE }
 
     data class Input(
-        /** The user's connection modes; empty means none chosen yet, so all of them. */
+        /** The user's enabled entry points; empty means all of them. */
         val chosen: Set<Connection>,
         val lastConnection: Connection?,
         val usbPhoneDetected: Boolean,
@@ -40,22 +41,23 @@ object HomePrimaryPolicy {
         /** Set while the auto-connect delay runs, to the connection it is about to try. */
         val reconnectTarget: Connection?,
         val wifiScanning: Boolean,
-        /** What the running session goes over; null when there is none or it is not known. */
+        /** What the running session belongs to; null when there is none or it is not known. */
         val sessionConnection: Connection? = null,
-        /** The bring-up step the status pill used to float over the home; null when the stack is down. */
+        /** The Android Auto bring-up step; null when the AA stack is down. */
         val stage: ConnectionStage? = null,
-        /**
-         * What a connection still coming up goes over, once it has one. The late steps (connecting,
-         * securing) are the same words for every transport, so only this tells USB from WiFi.
-         */
+        /** What a connection still coming up belongs to, once known. */
         val attemptConnection: Connection? = null,
+        /** True while CarPlay (wired or wireless) is actively connecting before [sessionActive]. */
+        val carPlayConnecting: Boolean = false,
+        /** True while CarPlayWireless is armed and listening for an iPhone. */
+        val carPlayListening: Boolean = false,
     )
 
     data class Decision(
         val primary: Connection,
         val status: Status,
         val barConnections: List<Connection>,
-        /** The step the card names, only while it is [Status.CONNECTING] or [Status.WAITING]. */
+        /** The step the card names, only while it is [Status.CONNECTING] or [Status.WAITING] for AA. */
         val stage: ConnectionStage? = null,
         val tiles: Map<Connection, TileState> = emptyMap(),
         /**
@@ -63,6 +65,11 @@ object HomePrimaryPolicy {
          * already stands for that bring-up even though it shows the countdown instead of the step.
          */
         val countdownOverStage: Boolean = false,
+        /**
+         * True when idle and both Android Auto and Apple CarPlay are enabled, so the hero card
+         * shows explicit "Connect Android Auto" and "Connect Apple CarPlay" entry buttons.
+         */
+        val showDualPlatformActions: Boolean = false,
     )
 
     /**
@@ -77,34 +84,58 @@ object HomePrimaryPolicy {
         ConnectionStage.USB_ATTACHED,
     )
 
-    private val usbStages = setOf(ConnectionStage.USB_ATTACHED, ConnectionStage.USB_SWITCHING)
+    private val idleStatuses = setOf(
+        Status.READY,
+        Status.WAITING,
+        Status.SEARCHING,
+        Status.PHONE_DETECTED,
+    )
 
     /** The connection a bring-up step belongs to. Self Mode reports no steps of its own. */
-    fun connectionOf(stage: ConnectionStage): Connection =
-        if (stage in usbStages) Connection.USB else Connection.WIFI
+    fun connectionOf(stage: ConnectionStage): Connection = Connection.ANDROID_AUTO
 
     fun decide(input: Input): Decision {
         val available = Connection.values().filter { input.chosen.isEmpty() || it in input.chosen }
         val primary = primaryOf(input, available)
         val status = statusOf(input, primary)
-        val stage = input.stage.takeIf { status == Status.CONNECTING || status == Status.WAITING }
+        val stage = input.stage.takeIf {
+            primary == Connection.ANDROID_AUTO && (status == Status.CONNECTING || status == Status.WAITING)
+        }
         val tiles = Connection.values().associateWith { tileState(input, status, primary, it) }
         val countdownOverStage = status == Status.RECONNECTING && stageOn(input, primary)
-        return Decision(primary, status, available - primary, stage, tiles, countdownOverStage)
+        val showDualPlatformActions =
+            Connection.ANDROID_AUTO in available &&
+                Connection.CARPLAY in available &&
+                status in idleStatuses
+        return Decision(
+            primary = primary,
+            status = status,
+            barConnections = available,
+            stage = stage,
+            tiles = tiles,
+            countdownOverStage = countdownOverStage,
+            showDualPlatformActions = showDualPlatformActions,
+        )
     }
 
     private fun connecting(input: Input): Boolean =
-        !input.sessionActive && input.stage != null && input.stage !in listeningStages
+        !input.sessionActive && (
+            input.carPlayConnecting ||
+                (input.stage != null && input.stage !in listeningStages) ||
+                input.attemptConnection != null
+            )
 
     private fun primaryOf(input: Input, available: List<Connection>): Connection = when {
-        // The session the button leads back to, even for a mode the user later unchose.
+        // The session the card leads back to, even for a mode the user later unchose.
         input.sessionActive && input.sessionConnection != null -> input.sessionConnection
-        // The card is where the step is told, so it stands for the connection on its way.
-        connecting(input) -> input.attemptConnection ?: connectionOf(input.stage!!)
+        !input.sessionActive && input.carPlayConnecting -> Connection.CARPLAY
+        !input.sessionActive && input.stage != null && input.stage !in listeningStages ->
+            input.attemptConnection ?: connectionOf(input.stage)
+        !input.sessionActive && input.attemptConnection != null -> input.attemptConnection
         // The countdown names what is about to happen, even for a mode the user later unchose.
         input.reconnectTarget != null -> input.reconnectTarget
-        // A phone on the cable is a stronger hint than the history: it was plugged in to be used.
-        input.usbPhoneDetected && Connection.USB in available -> Connection.USB
+        // A phone on the cable is a stronger hint than history: it was plugged in to be used.
+        input.usbPhoneDetected && Connection.ANDROID_AUTO in available -> Connection.ANDROID_AUTO
         input.lastConnection != null && input.lastConnection in available -> input.lastConnection
         else -> available.first()
     }
@@ -113,49 +144,39 @@ object HomePrimaryPolicy {
         input.sessionActive -> Status.ACTIVE_SESSION
         connecting(input) -> Status.CONNECTING
         input.reconnectTarget != null -> Status.RECONNECTING
-        // The stack's own search scans too. Without this the card flipped between its step with
-        // Cancel and "Search again" every time a scan started or ended within one search.
-        primary == Connection.WIFI && input.wifiScanning && !stageOn(input, primary) -> Status.SEARCHING
-        // Naming the phone on the cable says more than "USB device connected".
-        primary == Connection.USB && input.usbPhoneDetected -> Status.PHONE_DETECTED
+        primary == Connection.ANDROID_AUTO && input.wifiScanning && !wifiStageOn(input) -> Status.SEARCHING
+        primary == Connection.ANDROID_AUTO && input.usbPhoneDetected -> Status.PHONE_DETECTED
+        primary == Connection.CARPLAY && input.carPlayListening -> Status.WAITING
         stageOn(input, primary) -> Status.WAITING
         else -> Status.READY
     }
+
+    private fun wifiStageOn(input: Input): Boolean =
+        input.stage != null &&
+            input.stage != ConnectionStage.USB_ATTACHED &&
+            input.stage != ConnectionStage.USB_SWITCHING
 
     private fun stageOn(input: Input, connection: Connection): Boolean =
         input.stage != null && connectionOf(input.stage) == connection
 
     /**
-     * The connections the driver bar carries. With [carriesEveryConnection] (more than one page,
-     * so the card is not always in view) the card's own connection joins the bar too, as long as
-     * the user chose it. An empty [chosen] means every mode is allowed, so it counts as chosen:
-     * without that, a unit left on the defaults had no button for the card's connection on a
-     * page without the card.
+     * All chosen platform entry points stay visible on the dock bar (Android Auto, Apple CarPlay,
+     * Self Mode) so both cards and dock tiles always offer explicit entry points.
      */
-    fun barConnections(decision: Decision, chosen: Set<Connection>, carriesEveryConnection: Boolean): List<Connection> {
-        val primaryChosen = chosen.isEmpty() || decision.primary in chosen
-        return if (carriesEveryConnection && primaryChosen && decision.primary !in decision.barConnections) {
-            decision.barConnections + decision.primary
-        } else {
-            decision.barConnections
-        }
-    }
+    fun barConnections(decision: Decision, chosen: Set<Connection>, carriesEveryConnection: Boolean): List<Connection> =
+        decision.barConnections
 
     /**
-     * Whether the home tells the bring-up itself, so the status pill can stay down. Only the card
-     * on screen does, with the step and Cancel on it: a step that belongs to another connection,
-     * or a page without the card, would leave the driver with no way to stop the bring-up.
-     *
-     * The countdown towards the connection whose listening step is running tells it too, so the
-     * pill does not float over the card saying the same thing twice. Nothing is lost: the card's
-     * Cancel ends the countdown, the card then drops to [Status.WAITING] with the step and its own
-     * Cancel, and that one stops the bring-up. One tap stopping both was left out on purpose: the
-     * listening is often the stack's always-on wireless side, which the driver did not ask to end
-     * when they only skipped the timed attempt. A countdown towards another connection leaves the
-     * step to the pill, the same as a card that stands for another connection.
+     * Whether the home tells the bring-up itself, so the floating status pill can stay down.
+     * When the hero card is on screen and either tells the AA bring-up stage, counts down over it,
+     * or focuses on an in-flight CarPlay connection, the pill does not float redundantly over Home.
      */
     fun homeTellsBringUp(decision: Decision?, cardOnScreen: Boolean): Boolean =
-        cardOnScreen && decision != null && (decision.stage != null || decision.countdownOverStage)
+        cardOnScreen && decision != null && (
+            decision.stage != null ||
+                decision.countdownOverStage ||
+                (decision.primary == Connection.CARPLAY && decision.status == Status.CONNECTING)
+            )
 
     private fun tileState(input: Input, status: Status, primary: Connection, connection: Connection): TileState = when {
         input.sessionActive && input.sessionConnection == connection -> TileState.ACTIVE

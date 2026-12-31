@@ -17,7 +17,8 @@ class StatusPillPolicyTest {
         overlay: Boolean = false,
         phoneLeft: Boolean = false,
         homeTellsIt: Boolean = false,
-    ) = StatusPillPolicy.withheld(stage, sessionLive, overlay, phoneLeft, homeTellsIt)
+        otherProtocolBusy: Boolean = false,
+    ) = StatusPillPolicy.withheld(stage, sessionLive, overlay, phoneLeft, homeTellsIt, otherProtocolBusy)
 
     @Test
     fun `a bring-up step with nothing in the way is shown`() {
@@ -45,9 +46,20 @@ class StatusPillPolicyTest {
 
     @Test
     fun `the other reasons keep their old precedence`() {
+        assertEquals(
+            Withheld.OTHER_PROTOCOL,
+            withheld(otherProtocolBusy = true, phoneLeft = true, homeTellsIt = true, overlay = true)
+        )
         assertEquals(Withheld.PHONE_LEFT, withheld(phoneLeft = true, homeTellsIt = true, overlay = true))
         assertEquals(Withheld.HOME_TELLS_IT, withheld(homeTellsIt = true, overlay = true))
         assertEquals(Withheld.OVERLAY, withheld(overlay = true))
+    }
+
+    @Test
+    fun `CarPlay connecting or active suppresses AA wake status pills`() {
+        val reason = withheld(stage = ConnectionStage.WAKING_PHONE, otherProtocolBusy = true)
+        assertEquals(Withheld.OTHER_PROTOCOL, reason)
+        assertNull(StatusPillPolicy.shown(ConnectionStage.WAKING_PHONE, reason))
     }
 
     @Test

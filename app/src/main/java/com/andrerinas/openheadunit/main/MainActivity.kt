@@ -626,19 +626,22 @@ class MainActivity : BaseActivity() {
             return
         }
         val pill = findViewById<View>(R.id.auto_connect_pill) ?: return
-        val stage = ConnectionStageTracker.stage.value
+        val isCarPlayAttempt = autoConnectInProgress && autoConnectProtocol == AutoConnectProtocol.CARPLAY
+        val stage = if (isCarPlayAttempt) null else ConnectionStageTracker.stage.value
+        val network = if (isCarPlayAttempt) null else ConnectionStageTracker.network.value
         val title = applyPillTitle(stage)
         if (pill.visibility == View.VISIBLE) {
             // An attempt that starts while the pill only waited turns the step back into the
             // second line; nothing else would bring it back until the next step.
             applyStageText(stage.takeIf { title != StatusPillPolicy.Title.STEP }, animate = true)
+            applyNetworkText(network, animate = false)
             return
         }
 
         // After the guard, so a pill that is merely changing step still gets the crossfade below.
         // Reading the tracker here is what restores the step line after an activity recreate.
         applyStageText(stage.takeIf { title != StatusPillPolicy.Title.STEP }, animate = false)
-        applyNetworkText(ConnectionStageTracker.network.value, animate = false)
+        applyNetworkText(network, animate = false)
         pill.visibility = View.VISIBLE
         // The pill lives in the notice stack, so the stack is what has to come up.
         findViewById<View>(R.id.status_notices)?.bringToFront()
@@ -658,10 +661,13 @@ class MainActivity : BaseActivity() {
         val title = stage?.let {
             StatusPillPolicy.title(it, autoConnectInProgress, hasCustomText = autoConnectStatusText != null)
         } ?: if (autoConnectStatusText != null) StatusPillPolicy.Title.CUSTOM else StatusPillPolicy.Title.STARTING
-        val startingFallback = if (App.provide(this).settings.showsAndroidAuto()) {
-            R.string.android_auto_starting
-        } else {
+        val startingFallback = if (
+            (autoConnectInProgress && autoConnectProtocol == AutoConnectProtocol.CARPLAY) ||
+            !App.provide(this).settings.showsAndroidAuto()
+        ) {
             R.string.carplay_connecting
+        } else {
+            R.string.android_auto_starting
         }
         findViewById<TextView>(R.id.auto_connect_pill_text)?.text = when (title) {
             StatusPillPolicy.Title.CUSTOM -> autoConnectStatusText
@@ -961,10 +967,13 @@ class MainActivity : BaseActivity() {
         // Falls back to the default "Android Auto is starting…" when no override
         // is set. Both the default and custom-media text overlays share the same
         // string so the wording stays consistent regardless of media presence.
-        val defaultStartingRes = if (App.provide(this).settings.showsAndroidAuto()) {
-            R.string.android_auto_starting
-        } else {
+        val defaultStartingRes = if (
+            (autoConnectInProgress && autoConnectProtocol == AutoConnectProtocol.CARPLAY) ||
+            !App.provide(this).settings.showsAndroidAuto()
+        ) {
             R.string.carplay_connecting
+        } else {
+            R.string.android_auto_starting
         }
         val statusText = autoConnectStatusText ?: getString(defaultStartingRes)
         findViewById<android.widget.TextView>(R.id.auto_connect_loading_default_text)?.text = statusText

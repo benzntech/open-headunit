@@ -16,8 +16,8 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Build
@@ -27,8 +27,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.AccelerateDecelerateInterpolator
-import android.widget.ImageView
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.annotation.ColorInt
@@ -40,13 +40,13 @@ import com.andrerinas.openheadunit.R
 import com.andrerinas.openheadunit.connection.ConnectionStage
 import com.andrerinas.openheadunit.main.BarFitPolicy
 import com.andrerinas.openheadunit.main.HomeColorPolicy
-import com.andrerinas.openheadunit.main.HomeWifiStatusPolicy
 import com.andrerinas.openheadunit.main.HomePrimaryPolicy.Connection
 import com.andrerinas.openheadunit.main.HomePrimaryPolicy.Decision
 import com.andrerinas.openheadunit.main.HomePrimaryPolicy.Status
 import com.andrerinas.openheadunit.main.HomePrimaryPolicy.TileState
 import com.andrerinas.openheadunit.main.HomeSurfaceOpacityPolicy
 import com.andrerinas.openheadunit.main.HomeThemePolicy.Mode
+import com.andrerinas.openheadunit.main.HomeWifiStatusPolicy
 import com.andrerinas.openheadunit.view.WordFitTextView
 
 /** Paints the home screen. What it shows is decided by [com.andrerinas.openheadunit.main.HomePrimaryPolicy]. */
@@ -76,6 +76,7 @@ object HomeUiHelper {
     private const val NEAR_BLACK = 0xFF14100C.toInt()
     /** Shown in place of the speed while the GPS has nothing current to say. */
     private const val UNKNOWN_SPEED = "--"
+    private const val DUAL_HORIZONTAL_MIN_WIDTH_DP = 600
 
     /** The rows a right-hand drive car reads from the other end. Vertical ones are left alone. */
     private val mirroredRows = listOf(
@@ -91,7 +92,7 @@ object HomeUiHelper {
     )
 
     private val scaledTiles = listOf(
-        R.id.usb_button, R.id.wifi_button, R.id.self_mode_button, R.id.settings_button, R.id.exit_button,
+        R.id.android_auto_button, R.id.carplay_button, R.id.self_mode_button, R.id.settings_button, R.id.exit_button,
         R.id.sidebar_apps_button,
         // The scroll view keeps the tiles' width, so it scales with them.
         R.id.home_bar_scroll
@@ -102,28 +103,36 @@ object HomeUiHelper {
      * the icon like the others, so it stays readable at the smallest scale too.
      */
     private val fittedTiles = listOf(
-        R.id.usb_button, R.id.wifi_button, R.id.self_mode_button, R.id.settings_button, R.id.exit_button,
+        R.id.android_auto_button, R.id.carplay_button, R.id.self_mode_button, R.id.settings_button, R.id.exit_button,
         R.id.sidebar_apps_button,
         R.id.home_bar_scroll
     )
 
-    fun chosenConnections(settings: Settings): Set<Connection> = settings.connectionModes.map {
-        when (it) {
-            Settings.ConnectionMode.USB -> Connection.USB
-            Settings.ConnectionMode.WIFI -> Connection.WIFI
-            Settings.ConnectionMode.SELF -> Connection.SELF
+    fun chosenConnections(settings: Settings): Set<Connection> {
+        val result = linkedSetOf<Connection>()
+        if (settings.showsAndroidAuto() && (settings.showsUsb() || settings.showsWifi())) {
+            result += Connection.ANDROID_AUTO
         }
-    }.toSet()
+        if (settings.showsCarPlay()) {
+            result += Connection.CARPLAY
+        }
+        if (settings.showsAndroidAuto() && settings.showsSelf()) {
+            result += Connection.SELF
+        }
+        return result
+    }
 
     fun lastConnection(settings: Settings): Connection? = when (settings.lastConnectionType) {
-        Settings.CONNECTION_TYPE_USB -> Connection.USB
-        Settings.CONNECTION_TYPE_WIFI, Settings.CONNECTION_TYPE_NEARBY -> Connection.WIFI
+        Settings.CONNECTION_TYPE_USB,
+        Settings.CONNECTION_TYPE_WIFI,
+        Settings.CONNECTION_TYPE_NEARBY -> Connection.ANDROID_AUTO
+        Settings.CONNECTION_TYPE_CARPLAY -> Connection.CARPLAY
         else -> null
     }
 
     private fun tileId(connection: Connection): Int = when (connection) {
-        Connection.USB -> R.id.usb_button
-        Connection.WIFI -> R.id.wifi_button
+        Connection.ANDROID_AUTO -> R.id.android_auto_button
+        Connection.CARPLAY -> R.id.carplay_button
         Connection.SELF -> R.id.self_mode_button
     }
 
@@ -183,9 +192,10 @@ object HomeUiHelper {
         @ColorInt val appsTile: Int,
         @ColorInt val appsTilePressed: Int,
         @ColorInt val appsIcon: Int,
-        @ColorInt val usb: Int,
-        @ColorInt val wifi: Int,
+        @ColorInt val androidAuto: Int,
         @ColorInt val self: Int,
+        @ColorInt val carplay: Int,
+        @ColorInt val warning: Int,
         @ColorInt val monochrome: Int,
         @ColorInt val countdownRing: Int,
         val surfaceOpacityPercent: Int = HomeSurfaceOpacityPolicy.DEFAULT
@@ -227,9 +237,10 @@ object HomeUiHelper {
                 color(R.color.home_apps_tile_pressed, R.color.home_extreme_apps_tile_pressed), surfaceOpacityPercent
             ),
             appsIcon = color(R.color.home_apps_icon, R.color.home_extreme_apps_icon),
-            usb = color(R.color.home_usb, R.color.home_extreme_usb),
-            wifi = color(R.color.home_wifi, R.color.home_extreme_wifi),
+            androidAuto = color(R.color.home_android_auto, R.color.home_extreme_android_auto),
             self = color(R.color.home_self, R.color.home_extreme_self),
+            carplay = color(R.color.home_carplay, R.color.home_extreme_carplay),
+            warning = color(R.color.home_usb, R.color.home_extreme_usb),
             monochrome = color(R.color.home_monochrome, R.color.home_extreme_monochrome),
             countdownRing = color(R.color.home_countdown_ring, R.color.home_extreme_countdown_ring),
             surfaceOpacityPercent = surfaceOpacityPercent
@@ -298,7 +309,6 @@ object HomeUiHelper {
      * otherwise. A FrameLayout's foreground, so it works from API 16 and leaves the background,
      * which carries the colors, alone.
      */
-    // FrameLayout has had setForeground since API 1; lint only sees the View one that API 23 added.
     @SuppressLint("NewApi")
     private fun applyFocusRing(context: Context, frame: FrameLayout, radiusPx: Float, palette: Palette) {
         frame.foreground = StateListDrawable().apply {
@@ -343,9 +353,8 @@ object HomeUiHelper {
     }
 
     /**
-     * [tiles] says which connection is running or on its way. That tile wears the connection's
-     * color and says so in place of its name, which the icon still gives: on a page without the
-     * main button it is the only sign of either, and a third line would not fit the smallest tiles.
+     * [tiles] says which platform is running or on its way. That tile wears the platform's
+     * color and says so in place of its name, which the icon still gives.
      */
     fun applyBar(
         context: Context,
@@ -423,9 +432,6 @@ object HomeUiHelper {
         val validScale = if (scalePercent in 60..120) scalePercent else 100
         val factor = validScale / 100.0f
         (scaledTiles + R.id.home_favorites).mapNotNull { rootView.findViewById<View>(it) }.forEach { scale(it, factor) }
-        // The favorites row scales in height only. Under 100% its icons and labels shrink with it,
-        // or at 60% the labels were cut at the bottom of the tiles; over 100% the taller row
-        // already has room, and bigger labels would only wrap in tiles that keep their width.
         val contentFactor = minOf(factor, 1f)
         (rootView.findViewById<View>(R.id.home_favorites) as? ViewGroup)?.let { row ->
             (0 until row.childCount).mapNotNull { row.getChildAt(it) as? ViewGroup }.forEach { scaleTileContent(it, contentFactor) }
@@ -436,9 +442,7 @@ object HomeUiHelper {
 
     /**
      * Shrinks the bar tiles when the screen is too short for them at their current size, which is
-     * what keeps the pinned Exit tile on screen: without it Exit was the child that got clipped.
-     * The bar scrolls only when even the floor of [BarFitPolicy] is not enough. Portrait bars share
-     * the width between their tiles instead, so they are left alone.
+     * what keeps the pinned Exit tile on screen.
      */
     fun fitDriverBar(rootView: View, scalePercent: Int) {
         val bar = rootView.findViewById<LinearLayout>(R.id.home_driver_bar) ?: return
@@ -449,8 +453,6 @@ object HomeUiHelper {
         val visible = (0 until tiles.childCount).map { tiles.getChildAt(it) }
             .filter { it.visibility == View.VISIBLE }
         val gapPx = rootView.resources.getDimensionPixelSize(R.dimen.home_gap)
-        // Exit is pinned under the scroll and shrinks with the tiles, so the room it takes now
-        // (and the gap above it) counts as room the tiles and Exit share.
         val exit = rootView.findViewById<View>(R.id.exit_button)?.takeIf { it.visibility == View.VISIBLE }
             ?: rootView.findViewById<View>(R.id.sidebar_apps_button)?.takeIf { it.visibility == View.VISIBLE }
         val available = scroll.height - tiles.paddingTop - tiles.paddingBottom +
@@ -459,7 +461,6 @@ object HomeUiHelper {
         val basePx = visible.sumOf { baseHeight(it) } + (exit?.let { baseHeight(it) } ?: 0)
         val tileScale = BarFitPolicy.tileScale(available, basePx, fixedPx, scalePercent)
 
-        // Applying the same size again would request another layout on every pass.
         if (rootView.getTag(R.id.home_bar_fit) == tileScale) return
         rootView.setTag(R.id.home_bar_fit, tileScale)
         fittedTiles.mapNotNull { rootView.findViewById<View>(it) }.forEach { view ->
@@ -469,13 +470,6 @@ object HomeUiHelper {
         widenForWholeWords(rootView, visible + listOfNotNull(exit))
     }
 
-    /**
-     * A long word on a small tile ("Einstellungen" or "Автономный" at 60%) is wider than the tile
-     * even at the smallest readable size, and ended in "...". The bar's tiles then widen together,
-     * just enough for the widest word, rather than cutting it. The words checked are each tile's
-     * name and the two states a connection tile can say instead, so the bar does not change width
-     * when a connection starts.
-     */
     private fun widenForWholeWords(rootView: View, visible: List<View>) {
         val scroll = rootView.findViewById<View>(R.id.home_bar_scroll) ?: return
         val tilePx = scroll.layoutParams?.width ?: return
@@ -510,8 +504,6 @@ object HomeUiHelper {
             when (val child = tile.getChildAt(i)) {
                 is ImageView -> scale(child, factor)
                 is TextView -> {
-                    // A word-fitting label may already be drawn at a fitted size, smaller than its
-                    // own: scaling that one would shrink the label twice.
                     val base = child.getTag(R.id.home_base_text_size) as? Float
                         ?: ((child as? WordFitTextView)?.layoutTextSize ?: child.textSize)
                             .also { child.setTag(R.id.home_base_text_size, it) }
@@ -523,7 +515,6 @@ object HomeUiHelper {
 
     private fun baseHeight(view: View): Int = baseSize(view)[1].coerceAtLeast(0)
 
-    // Sizes from the XML, kept on the view so every call scales from them rather than compounding.
     private fun baseSize(view: View): IntArray =
         (view.getTag(R.id.home_base_size) as? IntArray) ?: run {
             val params = view.layoutParams
@@ -547,7 +538,11 @@ object HomeUiHelper {
         secondsLeft: Int,
         palette: Palette,
         /** The WiFi Direct group, shown under the step while a connection comes up. */
-        networkLine: String? = null
+        networkLine: String? = null,
+        /** Active or connecting peer name (e.g. "OnePlus 12R" or "iPhone"). */
+        deviceName: String? = phoneName,
+        /** Active session transport hint (e.g. "Over USB" or "Wireless") when known. */
+        activeTransportHint: String? = null,
     ) {
         val card = rootView.findViewById<View>(R.id.home_primary_card) ?: return
         (card as? FrameLayout)?.let {
@@ -555,68 +550,153 @@ object HomeUiHelper {
         }
         val reconnecting = decision.status == Status.RECONNECTING
         val connecting = decision.status == Status.CONNECTING
+        val active = decision.status == Status.ACTIVE_SESSION
+        val dualIdle = decision.showDualPlatformActions
         val stage = decision.stage
 
         val kicker = rootView.findViewById<TextView>(R.id.home_primary_kicker)
         val title = rootView.findViewById<TextView>(R.id.home_primary_title)
         val subtitle = rootView.findViewById<TextView>(R.id.home_primary_subtitle)
         val action = rootView.findViewById<TextView>(R.id.home_primary_action)
+        val secondaryAction = rootView.findViewById<TextView>(R.id.home_primary_secondary_action)
+        val cancel = rootView.findViewById<TextView>(R.id.home_primary_cancel)
+        val actionsRow = rootView.findViewById<LinearLayout>(R.id.home_primary_actions)
         val icon = rootView.findViewById<ImageView>(R.id.home_primary_icon)
-        val usbAsWireless = settings.usbWirelessDongle
-        val carPlayOnly = !settings.showsAndroidAuto()
-        val svc = com.andrerinas.openheadunit.aap.AapService.instance
-        val carPlayLive = svc?.carPlayNativeManagerIfMade?.isLive == true ||
-            svc?.carPlayWirelessManagerIfMade?.isLive == true
-        val carPlayWirelessListening = svc?.carPlayWirelessManagerIfMade?.isListening == true
+
+        val resolvedDeviceName = deviceName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: phoneName?.trim()?.takeIf { it.isNotEmpty() }
+        val platformLabel = platformName(context, decision.primary)
 
         val kickerText: String
         val titleText: String
         val subtitleText: String?
-        val actionLabel: String
-        if (carPlayLive || carPlayOnly) {
-            kickerText = context.getString(R.string.category_carplay)
-            titleText = when {
-                carPlayLive -> context.getString(R.string.home_title_active)
-                decision.primary == Connection.WIFI -> context.getString(R.string.home_title_wifi_ready)
-                else -> context.getString(R.string.home_title_carplay_ready)
+        val primaryLabel: String?
+        val primaryIcon: Int
+        val secondaryLabel: String?
+        val secondaryIcon: Int
+        val showCancel: Boolean
+
+        when {
+            active -> {
+                kickerText = context.getString(R.string.connected)
+                titleText = resolvedDeviceName?.let {
+                    context.getString(R.string.home_title_active_device_platform, it, platformLabel)
+                } ?: platformLabel
+                subtitleText = activeTransportHint ?: context.getString(R.string.home_subtitle_session_active)
+                primaryLabel = context.getString(R.string.home_action_return)
+                primaryIcon = iconRes(decision.primary)
+                secondaryLabel = context.getString(R.string.home_action_disconnect)
+                secondaryIcon = R.drawable.ic_close_white
+                showCancel = false
             }
-            subtitleText = when {
-                carPlayLive -> null
-                carPlayWirelessListening -> context.getString(R.string.home_subtitle_carplay_listening)
-                decision.primary == Connection.WIFI -> context.getString(R.string.home_subtitle_carplay_wireless)
-                else -> context.getString(R.string.home_subtitle_usb)
+            connecting -> {
+                kickerText = platformLabel
+                titleText = resolvedDeviceName?.let {
+                    context.getString(R.string.home_title_connecting_device_platform, it, platformLabel)
+                } ?: context.getString(R.string.home_title_connecting_platform, platformLabel)
+                subtitleText = stage?.let { context.getString(it.label) }
+                    ?: if (decision.primary == Connection.CARPLAY) {
+                        context.getString(R.string.home_subtitle_carplay_listening)
+                    } else null
+                primaryLabel = null
+                primaryIcon = iconRes(decision.primary)
+                secondaryLabel = null
+                secondaryIcon = 0
+                showCancel = true
             }
-            actionLabel = when {
-                carPlayLive -> context.getString(R.string.home_action_back_to_carplay)
-                decision.primary == Connection.WIFI -> context.getString(R.string.home_action_start_carplay_wireless)
-                else -> context.getString(R.string.home_action_connect_carplay_usb)
+            reconnecting -> {
+                kickerText = context.getString(R.string.home_kicker_last_connection)
+                titleText = resolvedDeviceName?.let {
+                    context.getString(R.string.home_title_connecting_device_platform, it, platformLabel)
+                } ?: context.getString(R.string.home_title_reconnecting)
+                subtitleText = platformLabel
+                primaryLabel = context.getString(R.string.home_action_connect_now)
+                primaryIcon = R.drawable.ic_link_white
+                secondaryLabel = null
+                secondaryIcon = 0
+                showCancel = true
             }
-        } else {
-            kickerText = context.getString(kickerRes(decision, usbAsWireless))
-            titleText = title(context, decision, phoneName, usbAsWireless)
-            subtitleText = stage?.let { context.getString(it.label) }
-                ?: subtitleRes(decision, usbAsWireless)?.let { context.getString(it) }
-            actionLabel = context.getString(actionRes(decision, usbAsWireless))
+            dualIdle -> {
+                kickerText = context.getString(R.string.home_kicker_ready)
+                titleText = if (decision.status == Status.PHONE_DETECTED) {
+                    resolvedDeviceName?.let { context.getString(R.string.home_title_phone_detected, it) }
+                        ?: context.getString(R.string.home_title_phone_detected_generic)
+                } else {
+                    context.getString(R.string.home_title_choose_platform)
+                }
+                subtitleText = when (decision.status) {
+                    Status.SEARCHING -> context.getString(R.string.home_subtitle_searching)
+                    else -> context.getString(R.string.home_subtitle_usb_or_wireless_ready)
+                }
+                primaryLabel = context.getString(R.string.home_action_connect_android_auto)
+                primaryIcon = R.drawable.ic_launch_white
+                secondaryLabel = context.getString(R.string.home_action_connect_carplay)
+                secondaryIcon = R.drawable.ic_sym_carplay
+                showCancel = decision.status == Status.SEARCHING
+            }
+            else -> {
+                kickerText = platformLabel
+                titleText = when {
+                    decision.status == Status.SEARCHING -> context.getString(R.string.home_title_searching)
+                    decision.status == Status.PHONE_DETECTED -> resolvedDeviceName?.let {
+                        context.getString(R.string.home_title_phone_detected, it)
+                    } ?: context.getString(R.string.home_title_phone_detected_generic)
+                    decision.primary == Connection.CARPLAY -> context.getString(R.string.home_title_carplay_ready)
+                    decision.primary == Connection.SELF -> context.getString(R.string.home_title_self_ready)
+                    else -> context.getString(R.string.home_title_choose_platform)
+                }
+                subtitleText = when {
+                    decision.status == Status.SEARCHING -> context.getString(R.string.home_subtitle_searching)
+                    stage != null -> context.getString(stage.label)
+                    decision.primary == Connection.CARPLAY && decision.status == Status.WAITING ->
+                        context.getString(R.string.home_subtitle_carplay_listening)
+                    decision.primary == Connection.SELF -> context.getString(R.string.home_subtitle_self)
+                    else -> context.getString(R.string.home_subtitle_usb_or_wireless_ready)
+                }
+                primaryLabel = context.getString(actionRes(decision))
+                primaryIcon = actionIconRes(decision)
+                secondaryLabel = null
+                secondaryIcon = 0
+                showCancel = stage != null
+            }
         }
+
         kicker?.text = kickerText
         title?.text = titleText
         subtitle?.apply {
             text = subtitleText.orEmpty()
             visibility = if (subtitleText.isNullOrEmpty()) View.GONE else View.VISIBLE
         }
-        action?.contentDescription = actionLabel
-        // fitCardWidth() may have dropped the icon for a card too narrow for icon and label.
-        val actionIconFittedOff = action?.getTag(R.id.home_action_icon_fit) == contentWidthOf(rootView)
-        if (!actionIconFittedOff) action?.setTag(R.id.home_action_icon_fit, null)
-        fun actionText(@ColorInt color: Int): CharSequence =
-            if (actionIconFittedOff) actionLabel
-            else withLeadingIcon(context, actionIconRes(decision, usbAsWireless), actionLabel, color)
-        // Nothing to start while a connection is on its way; Cancel is the one thing left to do.
-        action?.visibility = if (connecting) View.GONE else View.VISIBLE
-        icon?.setImageResource(iconRes(decision.primary))
-        val cancel = rootView.findViewById<TextView>(R.id.home_primary_cancel)
-        // The status pill's X lived here before: it stops the bring-up, listening included.
-        cancel?.visibility = if (reconnecting || stage != null) View.VISIBLE else View.GONE
+
+        val contentWidth = contentWidthOf(rootView)
+        fun formatButton(
+            btn: TextView?,
+            label: String?,
+            iconResId: Int,
+            fitTagId: Int,
+            @ColorInt textColor: Int,
+        ) {
+            if (btn == null) return
+            if (label == null) {
+                btn.visibility = View.GONE
+                return
+            }
+            btn.visibility = View.VISIBLE
+            btn.contentDescription = label
+            val iconFittedOff = btn.getTag(fitTagId) == contentWidth
+            if (!iconFittedOff) btn.setTag(fitTagId, null)
+            btn.setTextColor(textColor)
+            btn.text = if (iconFittedOff || iconResId == 0) {
+                label
+            } else {
+                withLeadingIcon(context, iconResId, label, textColor)
+            }
+        }
+
+        layoutActionsRow(context, actionsRow, action, secondaryAction, hasTwoButtons = secondaryLabel != null)
+        cancel?.visibility = if (showCancel) View.VISIBLE else View.GONE
+        icon?.setImageResource(if (dualIdle) R.drawable.ic_directions_car else iconRes(decision.primary))
+
         rootView.findViewById<TextView>(R.id.home_countdown)?.apply {
             visibility = if (reconnecting) View.VISIBLE else View.GONE
             text = secondsLeft.toString()
@@ -638,25 +718,50 @@ object HomeUiHelper {
         val resources = context.resources
         val panelRadius = resources.getDimension(R.dimen.home_panel_radius)
         val tileRadius = resources.getDimension(R.dimen.home_tile_radius)
-        // A pill, led by an icon.
         val ctaRadius = resources.getDimension(R.dimen.home_cta_height) / 2f
         val cancelRadius = resources.getDimension(R.dimen.home_secondary_cta_height) / 2f
         val iconTile = rootView.findViewById<View>(R.id.home_primary_icon_tile)
+        val strokePx = dp(context, 1)
+
+        if (dualIdle) {
+            // Neutral card with distinct Android Auto + Apple CarPlay CTA buttons.
+            card.background = shape(palette.panel, panelRadius, palette.panelStroke, strokePx)
+            iconTile?.background = rounded(palette.tile, tileRadius)
+            icon?.setColorFilter(palette.text, PorterDuff.Mode.SRC_IN)
+            kicker?.setTextColor(palette.textMuted)
+            title?.setTextColor(palette.text)
+            subtitle?.setTextColor(palette.textMuted)
+            detail?.setTextColor(palette.textMuted)
+
+            val aaColor = connectionColor(settings, Connection.ANDROID_AUTO, palette)
+            val cpColor = connectionColor(settings, Connection.CARPLAY, palette)
+            val aaTextColor = paintCtaButton(context, action, aaColor, ctaRadius, palette)
+            val cpTextColor = paintCtaButton(context, secondaryAction, cpColor, ctaRadius, palette)
+            formatButton(action, primaryLabel, primaryIcon, R.id.home_action_icon_fit, aaTextColor)
+            formatButton(secondaryAction, secondaryLabel, secondaryIcon, R.id.home_secondary_action_icon_fit, cpTextColor)
+            cancel?.apply {
+                background = pressable(
+                    palette.ripple,
+                    { shape(palette.tile, cancelRadius, palette.tileStroke, strokePx) },
+                    { shape(palette.tilePressed, cancelRadius, palette.tileStroke, strokePx) }
+                )
+                setTextColor(palette.text)
+            }
+            return
+        }
 
         if (!palette.isDark) {
-            // Day: the whole card wears the connection's color, as see-through as the panels.
+            // Day: the whole card wears the platform's color, as see-through as the panels.
             val shade = ColorUtils.darkenColor(color, 0.78f)
             card.background = rounded(palette.fill(color), panelRadius)
             iconTile?.background = rounded(palette.fill(shade), tileRadius)
             icon?.clearColorFilter()
             listOf(kicker, title, subtitle, detail).forEach { it?.setTextColor(Color.WHITE) }
-            action?.apply {
-                // White with a breath of the connection's color, so it belongs to the card.
-                background = pressable(blend(Color.WHITE, color, ACTION_TINT), ctaRadius, palette)
-                val labelColor = ColorUtils.darkenColor(color, 0.66f)
-                setTextColor(labelColor)
-                text = actionText(labelColor)
-            }
+            val primaryTextColor = ColorUtils.darkenColor(color, 0.66f)
+            action?.background = pressable(blend(Color.WHITE, color, ACTION_TINT), ctaRadius, palette)
+            formatButton(action, primaryLabel, primaryIcon, R.id.home_action_icon_fit, primaryTextColor)
+            secondaryAction?.background = pressable(shade, ctaRadius, palette)
+            formatButton(secondaryAction, secondaryLabel, secondaryIcon, R.id.home_secondary_action_icon_fit, Color.WHITE)
             cancel?.apply {
                 background = pressable(shade, cancelRadius, palette)
                 setTextColor(Color.WHITE)
@@ -664,9 +769,7 @@ object HomeUiHelper {
             return
         }
 
-        // Night: a neutral card, so the screen does not glow. The color stays on the kicker, the
-        // icon and the button, which is what the driver looks for.
-        val strokePx = dp(context, 1)
+        // Night: a neutral card so the screen does not glow; accent stays on kicker, icon, and primary CTA.
         card.background = shape(palette.panel, panelRadius, palette.panelStroke, strokePx)
         iconTile?.background = rounded(withAlpha(color, ACCENT_WASH_ALPHA), tileRadius)
         icon?.setColorFilter(color, PorterDuff.Mode.SRC_IN)
@@ -674,24 +777,14 @@ object HomeUiHelper {
         title?.setTextColor(palette.text)
         subtitle?.setTextColor(palette.textMuted)
         detail?.setTextColor(palette.textMuted)
-        action?.apply {
-            if (palette.mode == Mode.EXTREME_DARK) {
-                // An outline lights far fewer pixels than a filled button.
-                background = pressable(
-                    palette.ripple,
-                    { shape(Color.TRANSPARENT, ctaRadius, palette.fill(color), dp(context, 2)) },
-                    { shape(palette.tilePressed, ctaRadius, palette.fill(color), dp(context, 2)) },
-                    // A see-through button would hide its own ripple without a mask.
-                    mask = { rounded(Color.WHITE, ctaRadius) }
-                )
-                setTextColor(color)
-                text = actionText(color)
-            } else {
-                background = pressable(color, ctaRadius, palette)
-                setTextColor(readableOn(color))
-                text = actionText(readableOn(color))
-            }
-        }
+        val primaryTextColor = paintCtaButton(context, action, color, ctaRadius, palette)
+        formatButton(action, primaryLabel, primaryIcon, R.id.home_action_icon_fit, primaryTextColor)
+        secondaryAction?.background = pressable(
+            palette.ripple,
+            { shape(palette.tile, ctaRadius, palette.tileStroke, strokePx) },
+            { shape(palette.tilePressed, ctaRadius, palette.tileStroke, strokePx) }
+        )
+        formatButton(secondaryAction, secondaryLabel, secondaryIcon, R.id.home_secondary_action_icon_fit, palette.text)
         cancel?.apply {
             background = pressable(
                 palette.ripple,
@@ -702,24 +795,108 @@ object HomeUiHelper {
         }
     }
 
+    @ColorInt
+    private fun paintCtaButton(
+        context: Context,
+        button: TextView?,
+        @ColorInt color: Int,
+        radius: Float,
+        palette: Palette,
+    ): Int {
+        if (palette.mode == Mode.EXTREME_DARK) {
+            button?.background = pressable(
+                palette.ripple,
+                { shape(Color.TRANSPARENT, radius, palette.fill(color), dp(context, 2)) },
+                { shape(palette.tilePressed, radius, palette.fill(color), dp(context, 2)) },
+                mask = { rounded(Color.WHITE, radius) }
+            )
+            return color
+        }
+        button?.background = pressable(color, radius, palette)
+        return readableOn(color)
+    }
+
+    private fun layoutActionsRow(
+        context: Context,
+        actionsRow: LinearLayout?,
+        primary: TextView?,
+        secondary: TextView?,
+        hasTwoButtons: Boolean,
+    ) {
+        if (actionsRow == null || primary == null) return
+        val res = context.resources
+        val ctaHeight = res.getDimensionPixelSize(R.dimen.home_cta_height)
+        val minSingle = res.getDimensionPixelSize(R.dimen.home_cta_min_width)
+        val singlePadH = dp(context, 24)
+        val dualPadH = dp(context, 16)
+        val baseCtaTextPx = res.getDimension(R.dimen.home_cta_text)
+        val rowParams = actionsRow.layoutParams
+        if (!hasTwoButtons) {
+            actionsRow.orientation = LinearLayout.HORIZONTAL
+            if (rowParams != null && rowParams.width != ViewGroup.LayoutParams.WRAP_CONTENT) {
+                rowParams.width = ViewGroup.LayoutParams.WRAP_CONTENT
+                actionsRow.layoutParams = rowParams
+            }
+            primary.minWidth = minSingle
+            primary.setPadding(singlePadH, 0, singlePadH, 0)
+            primary.setTextSize(TypedValue.COMPLEX_UNIT_PX, baseCtaTextPx)
+            (primary.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                if (lp.width != ViewGroup.LayoutParams.WRAP_CONTENT || lp.height != ctaHeight || lp.weight != 1f || lp.gravity != Gravity.CENTER_VERTICAL) {
+                    lp.width = ViewGroup.LayoutParams.WRAP_CONTENT
+                    lp.height = ctaHeight
+                    lp.weight = 1f
+                    lp.gravity = Gravity.CENTER_VERTICAL
+                    primary.layoutParams = lp
+                }
+            }
+            return
+        }
+        val stackVertically =
+            res.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT ||
+                res.configuration.screenWidthDp < DUAL_HORIZONTAL_MIN_WIDTH_DP
+        actionsRow.orientation = if (stackVertically) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        if (rowParams != null && rowParams.width != ViewGroup.LayoutParams.MATCH_PARENT) {
+            rowParams.width = ViewGroup.LayoutParams.MATCH_PARENT
+            actionsRow.layoutParams = rowParams
+        }
+        val dualTextPx = if (stackVertically) baseCtaTextPx else baseCtaTextPx * 0.85f
+        listOfNotNull(primary, secondary).forEach { btn ->
+            btn.minWidth = 0
+            btn.setPadding(dualPadH, 0, dualPadH, 0)
+            btn.setTextSize(TypedValue.COMPLEX_UNIT_PX, dualTextPx)
+            (btn.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                val targetW = if (stackVertically) ViewGroup.LayoutParams.MATCH_PARENT else 0
+                val targetWeight = if (stackVertically) 0f else 1f
+                val targetGravity = if (stackVertically) Gravity.NO_GRAVITY else Gravity.CENTER_VERTICAL
+                if (lp.width != targetW || lp.height != ctaHeight || lp.weight != targetWeight || lp.gravity != targetGravity) {
+                    lp.width = targetW
+                    lp.height = ctaHeight
+                    lp.weight = targetWeight
+                    lp.gravity = targetGravity
+                    btn.layoutParams = lp
+                }
+            }
+        }
+    }
+
     /**
      * The card while the main button waits for the unit to join the phone's hotspot: the
      * subtitle says so, and Cancel stands where the main button was, since pressing that again
-     * would only ask for the same thing. Runs after [applyPrimaryCard], whose choices it leaves
-     * alone when there is no wait.
+     * would only ask for the same thing. Runs after [applyPrimaryCard].
      */
     fun applyHotspotWait(context: Context, rootView: View, waiting: Boolean) {
         if (!waiting) return
-        rootView.findViewById<TextView>(R.id.home_primary_subtitle)?.text = context.getString(R.string.home_hotspot_waiting)
+        rootView.findViewById<TextView>(R.id.home_primary_subtitle)?.apply {
+            text = context.getString(R.string.home_hotspot_waiting)
+            visibility = View.VISIBLE
+        }
         rootView.findViewById<View>(R.id.home_primary_action)?.visibility = View.GONE
+        rootView.findViewById<View>(R.id.home_primary_secondary_action)?.visibility = View.GONE
         rootView.findViewById<View>(R.id.home_primary_cancel)?.visibility = View.VISIBLE
     }
 
     /**
-     * The WiFi line beside the main card's icon, for Headunit Server on the phone's hotspot. Runs
-     * after [applyPrimaryCard], whose icon it swaps for "WiFi off" while this unit is not on WiFi,
-     * and for a turning ring while a scan is out. A HIDDEN line hides it. Painted with the same
-     * helpers as the card, so the day, night and extreme dark palettes carry over.
+     * The WiFi line beside the main card's icon, for Headunit Server on the phone's hotspot.
      */
     fun applyWifiStatus(
         context: Context,
@@ -734,7 +911,6 @@ object HomeUiHelper {
         val icon = rootView.findViewById<ImageView>(R.id.home_primary_icon)
         val shown = line.kind != HomeWifiStatusPolicy.Kind.HIDDEN
         status.visibility = if (shown) View.VISIBLE else View.GONE
-        // Only while it can help: a scan still out once the unit has joined says nothing.
         icon?.let { spinScanIcon(context, it, scanning && line.needsAttention) }
         if (!shown) return
 
@@ -761,7 +937,6 @@ object HomeUiHelper {
         band?.text = bandText
         band?.visibility = if (connected && bandText != null) View.VISIBLE else View.GONE
         bars?.setImageResource(WIFI_BARS[line.bars])
-        // fitCardWidth() may have taken the bars off a narrow card; the percentage says the same.
         val barsFittedOff = meta?.getTag(R.id.home_wifi_meta_fit) == contentWidth &&
             bars?.getTag(R.id.home_wifi_meta_fit) == true
         if (!barsFittedOff) bars?.setTag(R.id.home_wifi_meta_fit, null)
@@ -772,8 +947,6 @@ object HomeUiHelper {
             line.kind == HomeWifiStatusPolicy.Kind.NOT_CONNECTED -> context.getString(R.string.home_wifi_hotspot_hint)
             else -> line.signalPercent?.let { context.getString(R.string.home_wifi_signal, it) } ?: ""
         }
-        // Words a hint may wrap at; the percentage is never broken. Not by its spaces: Japanese,
-        // Chinese and Thai write a hint without any.
         meta?.setTag(R.id.home_wifi_meta, !connected)
         if (!connected && !scanning) icon?.setImageResource(R.drawable.ic_wifi_off_white)
         status.contentDescription = context.getString(
@@ -781,8 +954,6 @@ object HomeUiHelper {
             listOfNotNull(name?.text, bandText, meta?.text?.takeIf { it.isNotEmpty() }).joinToString(", ")
         )
 
-        // Full size again, unless fitCardWidth() stepped down for the width the card still has:
-        // undoing that on every render would make a narrow card jump each time the home redraws.
         val res = context.resources
         rootView.findViewById<View>(R.id.home_primary_header_spacer)?.let { spacer ->
             if (spacer.getTag(R.id.home_wifi_meta_fit) != contentWidth) {
@@ -804,7 +975,7 @@ object HomeUiHelper {
         val radius = context.resources.getDimension(R.dimen.home_cta_height) / 2f
         val textColor: Int
         val mutedColor: Int
-        if (!palette.isDark) {
+        if (!palette.isDark && !decision.showDualPlatformActions) {
             textColor = Color.WHITE
             mutedColor = withAlpha(Color.WHITE, 0xCC)
             band?.setTextColor(Color.WHITE)
@@ -812,7 +983,6 @@ object HomeUiHelper {
         } else {
             textColor = palette.text
             mutedColor = palette.textMuted
-            // The connection's color washes the chip; the label stays the readable text color.
             band?.setTextColor(palette.text)
             band?.background = rounded(withAlpha(color, BAND_WASH_ALPHA_DARK), radius)
         }
@@ -821,11 +991,6 @@ object HomeUiHelper {
         bars?.setColorFilter(mutedColor, PorterDuff.Mode.SRC_IN)
     }
 
-    /**
-     * While a scan is out the card's icon gives way to an open ring that turns, a turn every 0.9 s;
-     * with animations off it stands still. One animator per icon, kept on the view. Once the scan
-     * is over the icon [applyPrimaryCard] and [applyWifiStatus] chose stands upright again.
-     */
     private fun spinScanIcon(context: Context, icon: ImageView, scanning: Boolean) {
         val running = icon.getTag(R.id.home_wifi_scan_spin) as? ValueAnimator
         if (!scanning) {
@@ -846,27 +1011,23 @@ object HomeUiHelper {
         spin.start()
     }
 
-    /**
-     * After layout, for a card narrower than it was drawn for, one step per layout. The main
-     * button drops its icon when icon and label together are cut (a portrait phone, in a language
-     * with long words): the label is what the button says. Then the WiFi line, if shown: it first
-     * takes the header spacer's share, then its name steps down to the subtitle size and takes two
-     * lines, and the line under it drops the bars and (a hint, never the percentage) takes two
-     * lines, then three. Each holds while the card keeps its width. Returns whether anything changed, so
-     * the caller lays out again.
-     */
     fun fitCardWidth(context: Context, rootView: View): Boolean {
         val res = context.resources
         val width = contentWidthOf(rootView)
-        val action = rootView.findViewById<TextView>(R.id.home_primary_action)
-        if (action?.visibility == View.VISIBLE && action.layout != null &&
-            action.getTag(R.id.home_action_icon_fit) != width &&
-            action.text != action.contentDescription && action.contentDescription != null &&
-            (0 until action.layout.lineCount).any { action.layout.getEllipsisCount(it) > 0 }
-        ) {
-            action.text = action.contentDescription
-            action.setTag(R.id.home_action_icon_fit, width)
-            return true
+        listOf(
+            R.id.home_primary_action to R.id.home_action_icon_fit,
+            R.id.home_primary_secondary_action to R.id.home_secondary_action_icon_fit,
+        ).forEach { (btnId, fitId) ->
+            val btn = rootView.findViewById<TextView>(btnId)
+            if (btn?.visibility == View.VISIBLE && btn.layout != null &&
+                btn.getTag(fitId) != width &&
+                btn.text != btn.contentDescription && btn.contentDescription != null &&
+                (0 until btn.layout.lineCount).any { btn.layout.getEllipsisCount(it) > 0 }
+            ) {
+                btn.text = btn.contentDescription
+                btn.setTag(fitId, width)
+                return true
+            }
         }
         val name = rootView.findViewById<TextView>(R.id.home_wifi_name)
         val smaller = res.getDimension(R.dimen.home_card_subtitle)
@@ -877,7 +1038,6 @@ object HomeUiHelper {
         val bars = rootView.findViewById<View>(R.id.home_wifi_bars)
         val metaCut = meta?.visibility == View.VISIBLE && meta.layout != null && meta.text.isNotEmpty() &&
             (meta.width == 0 || (0 until meta.layout.lineCount).any { meta.layout.getEllipsisCount(it) > 0 })
-        // First the WiFi line takes the spacer's share of the header row (a portrait card).
         val spacer = rootView.findViewById<View>(R.id.home_primary_header_spacer)
         if ((nameCut || metaCut) && spacer?.visibility == View.VISIBLE) {
             spacer.visibility = View.GONE
@@ -890,13 +1050,10 @@ object HomeUiHelper {
             return true
         }
         if (nameCut && name!!.maxLines < 2) {
-            // Still too long at the smaller size (a portrait phone): two lines rather than a cut.
             name.maxLines = 2
             name.setTag(R.id.home_wifi_name, width)
             return true
         }
-        // The line under the name: the bars go first, since the percentage beside them says the
-        // same; then a hint may take two lines, then three. The percentage is never broken.
         if (metaCut && bars?.visibility == View.VISIBLE) {
             bars.visibility = View.GONE
             bars.setTag(R.id.home_wifi_meta_fit, true)
@@ -918,23 +1075,24 @@ object HomeUiHelper {
     private const val ACTION_TINT = 0.07f
     private const val BAND_WASH_ALPHA_DARK = 0x59
 
+    internal fun platformName(context: Context, connection: Connection): String = when (connection) {
+        Connection.ANDROID_AUTO -> context.getString(R.string.projection_platform_android_auto)
+        Connection.CARPLAY -> context.getString(R.string.category_carplay)
+        Connection.SELF -> context.getString(R.string.self_mode)
+    }
+
     /** What the main button leads with: the link for a connect, the arrow back to a session. */
     internal fun actionIconRes(decision: Decision, usbAsWireless: Boolean = false): Int = when (decision.status) {
         Status.ACTIVE_SESSION -> R.drawable.ic_launch_white
         Status.SEARCHING -> R.drawable.ic_refresh_white
         Status.RECONNECTING -> R.drawable.ic_link_white
         else -> when (decision.primary) {
-            Connection.USB -> if (usbAsWireless) R.drawable.ic_link_white else R.drawable.ic_usb_white
-            Connection.WIFI -> R.drawable.ic_link_white
-            Connection.SELF -> R.drawable.ic_launch_white
+            Connection.ANDROID_AUTO -> R.drawable.ic_launch_white
+            Connection.CARPLAY -> R.drawable.ic_sym_carplay
+            Connection.SELF -> R.drawable.ic_directions_car
         }
     }
 
-    /**
-     * [label] led by the icon [iconRes] in [color], the size of the main button's icon dimen. In
-     * the text rather than a compound drawable, so the pair stays centered together and still
-     * breaks onto two lines on a narrow phone.
-     */
     private fun withLeadingIcon(context: Context, iconRes: Int, label: String, @ColorInt color: Int): CharSequence {
         val icon = androidx.appcompat.content.res.AppCompatResources.getDrawable(context, iconRes)?.mutate()
             ?: return label
@@ -948,7 +1106,6 @@ object HomeUiHelper {
         }
     }
 
-    /** Draws [icon] centered on the text's line, followed by [gap]. */
     private class LeadingIconSpan(private val icon: Drawable, private val gap: Int) : android.text.style.ReplacementSpan() {
         override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
             fm?.let { paint.getFontMetricsInt(it) }
@@ -968,7 +1125,6 @@ object HomeUiHelper {
         }
     }
 
-    /** [from] moved [amount] (0..1) of the way to [to], channel by channel. */
     private fun blend(@ColorInt from: Int, @ColorInt to: Int, amount: Float): Int {
         fun ch(shift: Int): Int {
             val a = (from shr shift) and 0xFF
@@ -983,12 +1139,6 @@ object HomeUiHelper {
         R.drawable.ic_wifi_bars_3, R.drawable.ic_wifi_bars_4,
     )
 
-    /**
-     * The apps row, and the area holding it and the widgets, exist only while Open Headunit is the
-     * launcher, and the row takes the height the main
-     * button's icon would use. With the favorites switched off it keeps "All", the only way left
-     * to the other apps.
-     */
     fun applyFavoritesVisibility(rootView: View, isLauncherActive: Boolean, showFavorites: Boolean) {
         val widgetsVisible = rootView.findViewById<View>(R.id.home_widgets_scroll)?.visibility == View.VISIBLE
         val favoritesVisible = isLauncherActive && showFavorites
@@ -996,7 +1146,6 @@ object HomeUiHelper {
             if (isLauncherActive && (showFavorites || widgetsVisible)) View.VISIBLE else View.GONE
         rootView.findViewById<View>(R.id.home_favorites)?.visibility =
             if (favoritesVisible) View.VISIBLE else View.GONE
-        // "All" lives in the sidebar in launcher mode (replacing Exit), so keep the row's tile hidden.
         rootView.findViewById<View>(R.id.apps_button)?.visibility = View.GONE
         rootView.findViewById<View>(R.id.home_primary_icon_tile)?.visibility =
             if (isLauncherActive) View.GONE else View.VISIBLE
@@ -1005,11 +1154,6 @@ object HomeUiHelper {
         }
     }
 
-    /**
-     * The date, the time and the speed the driver asked for, at the far end of the main button's
-     * header. The countdown owns the header while it runs, so the block steps aside there rather
-     * than the two fighting over the same space.
-     */
     fun applyInfoBlock(
         rootView: View,
         settings: Settings,
@@ -1044,11 +1188,6 @@ object HomeUiHelper {
         constrainInfoTexts(rootView, block, visible)
     }
 
-    /**
-     * The block floats in the card's empty corner, so the lines under it are narrowed to leave it
-     * their width. Without this a long title ran under the time on a narrow screen. On a card too
-     * narrow for both, the block steps out rather than covering the title.
-     */
     private fun constrainInfoTexts(rootView: View, block: View, visible: Boolean) {
         val card = rootView.findViewById<View>(R.id.home_primary_card) ?: return
         val texts = listOf(
@@ -1056,7 +1195,6 @@ object HomeUiHelper {
         ).mapNotNull { rootView.findViewById<TextView>(it) }
         val content = rootView.findViewById<View>(R.id.home_primary_content)
         if (content != null && content.visibility != View.VISIBLE) {
-            // Compact home: there is no title to protect, so the date and the speed keep the strip.
             texts.forEach { it.maxWidth = Int.MAX_VALUE }
             return
         }
@@ -1065,10 +1203,6 @@ object HomeUiHelper {
             return
         }
         if (card.width <= 0) {
-            // The first pass runs before the card has a width, and the block would cover the title
-            // until the next minute. Ask again once the layout has one. Only on the next layout,
-            // and only with a width: a card already laid out at zero width would run doOnLayout
-            // right away and land back here without end.
             card.doOnNextLayout {
                 if (card.width > 0) constrainInfoTexts(rootView, block, block.visibility == View.VISIBLE)
             }
@@ -1094,11 +1228,6 @@ object HomeUiHelper {
     /** The speed readout: what the GPS last said, or a placeholder when it has nothing. */
     fun speedText(kmh: Int?): String = kmh?.toString() ?: UNKNOWN_SPEED
 
-    /**
-     * The color the connection wears on the main button and on its active tile. At night the
-     * user's own colors are kept as accents (extreme dark turns them down a little), and the
-     * monochrome option takes the color out altogether. See [HomeColorPolicy].
-     */
     fun connectionColor(settings: Settings, connection: Connection, palette: Palette): Int {
         val customColor = customColor(settings, connection)
         return when (HomeColorPolicy.source(customColor, palette.mode, settings.autoMonochromeButtonsAtNight)) {
@@ -1110,53 +1239,45 @@ object HomeUiHelper {
     }
 
     private fun customColor(settings: Settings, connection: Connection): Int = when (connection) {
-        Connection.USB -> settings.customUsbButtonColor
-        Connection.WIFI -> settings.customWifiButtonColor
+        Connection.ANDROID_AUTO -> settings.customWifiButtonColor.takeIf { it != 0 } ?: settings.customUsbButtonColor
+        Connection.CARPLAY -> 0
         Connection.SELF -> settings.customSelfModeButtonColor
     }
 
-    /** The design's own color for the connection, the one a user who never picked one sees. */
     fun defaultConnectionColor(connection: Connection, palette: Palette): Int = when (connection) {
-        Connection.USB -> palette.usb
-        Connection.WIFI -> palette.wifi
+        Connection.ANDROID_AUTO -> palette.androidAuto
+        Connection.CARPLAY -> palette.carplay
         Connection.SELF -> palette.self
     }
 
     internal fun kickerRes(decision: Decision, usbAsWireless: Boolean = false): Int = when (decision.status) {
-        Status.ACTIVE_SESSION -> R.string.home_kicker_active
+        Status.ACTIVE_SESSION -> R.string.connected
         Status.RECONNECTING -> R.string.home_kicker_last_connection
         else -> when (decision.primary) {
-            Connection.USB -> if (usbAsWireless) {
-                if (decision.status == Status.READY || decision.status == Status.WAITING) {
-                    R.string.home_kicker_active
-                } else {
-                    R.string.home_kicker_wireless
-                }
-            } else {
-                R.string.home_kicker_cable
-            }
-            Connection.WIFI -> R.string.home_kicker_wireless
+            Connection.ANDROID_AUTO -> R.string.projection_platform_android_auto
+            Connection.CARPLAY -> R.string.category_carplay
             Connection.SELF -> R.string.self_mode
         }
     }
 
     internal fun title(context: Context, decision: Decision, phoneName: String?, usbAsWireless: Boolean = false): String = when (decision.status) {
-        Status.ACTIVE_SESSION -> context.getString(R.string.home_title_active)
+        Status.ACTIVE_SESSION -> phoneName?.let {
+            context.getString(R.string.home_title_active_device_platform, it, platformName(context, decision.primary))
+        } ?: platformName(context, decision.primary)
         Status.RECONNECTING -> context.getString(R.string.home_title_reconnecting)
-        Status.CONNECTING -> context.getString(R.string.home_title_connecting)
+        Status.CONNECTING -> phoneName?.let {
+            context.getString(R.string.home_title_connecting_device_platform, it, platformName(context, decision.primary))
+        } ?: context.getString(R.string.home_title_connecting_platform, platformName(context, decision.primary))
         Status.SEARCHING -> context.getString(R.string.home_title_searching)
         Status.PHONE_DETECTED -> phoneName?.let { context.getString(R.string.home_title_phone_detected, it) }
             ?: context.getString(R.string.home_title_phone_detected_generic)
-        Status.WAITING, Status.READY -> context.getString(
-            when (decision.primary) {
-                Connection.USB -> if (usbAsWireless) R.string.home_title_wifi_ready else R.string.home_title_usb_ready
-                Connection.WIFI -> R.string.home_title_wifi_ready
-                Connection.SELF -> R.string.home_title_self_ready
-            }
-        )
+        Status.WAITING, Status.READY -> when (decision.primary) {
+            Connection.ANDROID_AUTO -> context.getString(R.string.home_title_choose_platform)
+            Connection.CARPLAY -> context.getString(R.string.home_title_carplay_ready)
+            Connection.SELF -> context.getString(R.string.home_title_self_ready)
+        }
     }
 
-    /** How far along the steps are, as two weighted halves: no measuring, and it works on API 16. */
     private fun setProgress(rootView: View, done: Int, total: Int) {
         val fill = rootView.findViewById<View>(R.id.home_primary_progress_fill) ?: return
         val rest = rootView.findViewById<View>(R.id.home_primary_progress_rest) ?: return
@@ -1169,11 +1290,9 @@ object HomeUiHelper {
         val track = rootView.findViewById<View>(R.id.home_primary_progress) ?: return
         val fill = rootView.findViewById<View>(R.id.home_primary_progress_fill) ?: return
         val radius = dp(context, 3).toFloat()
-        // Day cards wear the connection's color, so the bar is white on it; night cards are neutral.
         val fillColor = if (palette.isDark) color else Color.WHITE
         track.background = rounded(withAlpha(fillColor, PROGRESS_TRACK_ALPHA), radius)
         fill.background = rounded(fillColor, radius)
-        // White would vanish on the day card's white bar, so there the light is the card's color.
         val shine = if (palette.isDark) withAlpha(Color.WHITE, SHINE_ALPHA_AT_NIGHT) else withAlpha(color, SHINE_ALPHA_ON_DAY)
         rootView.findViewById<View>(R.id.home_primary_progress_shine)?.background = GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT,
@@ -1181,11 +1300,6 @@ object HomeUiHelper {
         )
     }
 
-    /**
-     * A light that sweeps the done part of the bar over and over, so a step that takes a while
-     * still reads as work going on. Not started when the user turned animations off, and stopped
-     * whenever the bar goes away, so a slow head unit is not redrawing something it does not show.
-     */
     private fun startProgressShine(rootView: View) {
         val fill = rootView.findViewById<View>(R.id.home_primary_progress_fill) ?: return
         val shine = rootView.findViewById<View>(R.id.home_primary_progress_shine) ?: return
@@ -1201,7 +1315,6 @@ object HomeUiHelper {
             interpolator = AccelerateDecelerateInterpolator()
             addUpdateListener {
                 val travelled = (it.animatedValue as Float).coerceAtMost(1f)
-                // Read every frame: the bar grows with each step while the light runs.
                 shine.translationX = -shine.width + travelled * (fill.width + shine.width)
             }
         }
@@ -1216,12 +1329,6 @@ object HomeUiHelper {
         animator.start()
     }
 
-    /**
-     * A diagonal band of light that crosses the tile of the connection on its way, the skeleton
-     * shimmer applied to a tile. Drawn as the tile's top background layer, so the icon and the
-     * label stay on top of it and nothing is added to the layout. Null when animations are off.
-     * The running drawable is kept on the tile, so each render reuses it instead of restarting it.
-     */
     private fun startTileShine(tile: View, @ColorInt color: Int, radius: Float): Drawable? {
         (tile.getTag(R.id.home_tile_shine) as? TileShine)?.let { running ->
             running.color = color
@@ -1256,10 +1363,6 @@ object HomeUiHelper {
         tile.setTag(R.id.home_tile_shine_detach, null)
     }
 
-    /**
-     * The band itself: a gradient drawn inside the tile's rounded shape and slid across it. The
-     * shape does the clipping, which a clip path would not do under hardware drawing before API 18.
-     */
     private class TileShine(@ColorInt color: Int, private val radius: Float) : Drawable() {
         var animator: ValueAnimator? = null
         var color: Int = color
@@ -1284,7 +1387,6 @@ object HomeUiHelper {
         private fun buildShader(bounds: Rect) {
             if (bounds.isEmpty) return
             band = bounds.width() * TILE_SHINE_BAND
-            // Leaning a little, so it reads as light crossing the tile rather than a sliding stripe.
             paint.shader = LinearGradient(
                 0f, 0f, band, bounds.height() * 0.35f,
                 intArrayOf(Color.TRANSPARENT, color, Color.TRANSPARENT), null, Shader.TileMode.CLAMP
@@ -1312,7 +1414,6 @@ object HomeUiHelper {
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
-    /** Ends every sweep on the home, for a home that is no longer on screen. */
     fun stopShines(rootView: View) {
         stopProgressShine(rootView)
         Connection.values().forEach { connection ->
@@ -1320,7 +1421,6 @@ object HomeUiHelper {
         }
     }
 
-    /** Ends the sweep, for a bar that is hidden or a home that is no longer on screen. */
     fun stopProgressShine(rootView: View) {
         val shine = rootView.findViewById<View>(R.id.home_primary_progress_shine) ?: return
         (shine.getTag(R.id.home_progress_shine) as? ValueAnimator)?.cancel()
@@ -1329,11 +1429,9 @@ object HomeUiHelper {
         }
         shine.setTag(R.id.home_progress_shine, null)
         shine.setTag(R.id.home_progress_shine_detach, null)
-        // Parked before the start, so a cancelled sweep does not leave a light standing mid-bar.
         shine.translationX = -shine.layoutParams.width.toFloat()
     }
 
-    /** The developer option and the accessibility one that turns animations off both set this. */
     private fun animationsEnabled(context: Context): Boolean {
         val resolver = context.contentResolver
         val scale = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
@@ -1347,31 +1445,26 @@ object HomeUiHelper {
 
     internal fun subtitleRes(decision: Decision, usbAsWireless: Boolean = false): Int? = when {
         decision.status == Status.SEARCHING -> R.string.home_subtitle_searching
-        decision.primary == Connection.USB -> if (usbAsWireless) {
-            if (decision.status == Status.READY || decision.status == Status.WAITING) null
-            else R.string.home_subtitle_usb_dongle
-        } else {
-            R.string.home_subtitle_usb
-        }
-        decision.primary == Connection.WIFI -> R.string.home_subtitle_wifi
+        decision.primary == Connection.ANDROID_AUTO -> R.string.home_subtitle_usb_or_wireless_ready
+        decision.primary == Connection.CARPLAY -> R.string.home_subtitle_usb_or_wireless_ready
         else -> R.string.home_subtitle_self
     }
 
     internal fun actionRes(decision: Decision, usbAsWireless: Boolean = false): Int = when (decision.status) {
-        Status.ACTIVE_SESSION -> R.string.home_action_back_to_android_auto
+        Status.ACTIVE_SESSION -> R.string.home_action_return
         Status.RECONNECTING -> R.string.home_action_connect_now
         Status.SEARCHING -> R.string.home_action_search_again
         else -> when (decision.primary) {
-            Connection.USB -> if (usbAsWireless) R.string.home_action_connect_now else R.string.home_action_connect_usb
-            Connection.WIFI -> R.string.home_action_connect_wifi
+            Connection.ANDROID_AUTO -> R.string.home_action_connect_android_auto
+            Connection.CARPLAY -> R.string.home_action_connect_carplay
             Connection.SELF -> R.string.home_action_start_self_mode
         }
     }
 
     private fun iconRes(connection: Connection): Int = when (connection) {
-        Connection.USB -> R.drawable.ic_usb_white
-        Connection.WIFI -> R.drawable.ic_network_wifi_white
-        Connection.SELF -> R.drawable.ic_launch_white
+        Connection.ANDROID_AUTO -> R.drawable.ic_launch_white
+        Connection.CARPLAY -> R.drawable.ic_sym_carplay
+        Connection.SELF -> R.drawable.ic_directions_car
     }
 
     private fun rounded(color: Int, radiusPx: Float) = GradientDrawable().apply {
@@ -1390,8 +1483,6 @@ object HomeUiHelper {
         if (strokePx > 0 && Color.alpha(strokeColor) != 0) setStroke(strokePx, strokeColor, dashPx, gapPx)
     }
 
-    // Ripple is API 21; older units get a darker shade while pressed instead.
-    /** A filled button in [color], as see-through as [palette] says. */
     private fun pressable(color: Int, radiusPx: Float, palette: Palette): Drawable = pressable(
         RIPPLE_COLOR,
         { rounded(palette.fill(color), radiusPx) },
@@ -1405,13 +1496,9 @@ object HomeUiHelper {
         mask: (() -> Drawable)? = null
     ): Drawable {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            // Without a mask the ripple is clipped to the fill's own alpha, so a see-through button
-            // would hide it; an opaque copy of the shape keeps it.
             val clip = mask?.invoke() ?: (normal() as? GradientDrawable)?.apply { setColor(Color.WHITE) }
             return RippleDrawable(ColorStateList.valueOf(ripple), normal(), clip)
         }
-        // Below 5.0 there is no ripple to show focus, so a focused button looks pressed; otherwise
-        // a D-pad moves across the home with nothing on screen saying where it is.
         return StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_pressed), pressed())
             addState(intArrayOf(android.R.attr.state_focused), pressed())

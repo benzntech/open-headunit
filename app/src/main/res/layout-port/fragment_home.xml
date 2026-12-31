@@ -54,29 +54,29 @@
         android:showDividers="middle">
 
         <LinearLayout
-            android:id="@+id/usb_button"
+            android:id="@+id/android_auto_button"
             style="@style/HomeTile"
             android:layout_width="0dp"
             android:layout_weight="1">
             <ImageView
                 style="@style/HomeTileIcon"
-                app:srcCompat="@drawable/ic_usb_white" />
+                app:srcCompat="@drawable/ic_launch_white" />
             <com.andrerinas.openheadunit.view.WordFitTextView
                 style="@style/HomeTileLabel.Wrap"
-                android:text="@string/usb" />
+                android:text="@string/projection_platform_android_auto" />
         </LinearLayout>
 
         <LinearLayout
-            android:id="@+id/wifi_button"
+            android:id="@+id/carplay_button"
             style="@style/HomeTile"
             android:layout_width="0dp"
             android:layout_weight="1">
             <ImageView
                 style="@style/HomeTileIcon"
-                app:srcCompat="@drawable/ic_network_wifi_white" />
+                app:srcCompat="@drawable/ic_sym_carplay" />
             <com.andrerinas.openheadunit.view.WordFitTextView
                 style="@style/HomeTileLabel.Wrap"
-                android:text="@string/wifi" />
+                android:text="@string/category_carplay" />
         </LinearLayout>
 
         <LinearLayout
@@ -86,7 +86,7 @@
             android:layout_weight="1">
             <ImageView
                 style="@style/HomeTileIcon"
-                app:srcCompat="@drawable/ic_launch_white" />
+                app:srcCompat="@drawable/ic_directions_car" />
             <com.andrerinas.openheadunit.view.WordFitTextView
                 style="@style/HomeTileLabel.Wrap"
                 android:text="@string/self_mode" />

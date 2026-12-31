@@ -399,6 +399,7 @@ class CarPlayWirelessManager(
         }
         if (wifi == null) {
             AppLog.w("CarPlayWireless: BT iAP2 from ${device.address} dropped (no active Wi-Fi)")
+            CarPlayStatusTracker.clearConnecting()
             runCatching { stream.close() }
             return
         }

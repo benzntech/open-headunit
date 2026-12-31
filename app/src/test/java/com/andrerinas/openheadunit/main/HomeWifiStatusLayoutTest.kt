@@ -42,7 +42,7 @@ class HomeWifiStatusLayoutTest {
         val root = FrameLayout(activity)
         activity.layoutInflater.inflate(R.layout.fragment_home, root, true)
         val decision = HomePrimaryPolicy.decide(HomePrimaryPolicy.Input(
-            chosen = setOf(HomePrimaryPolicy.Connection.WIFI), lastConnection = HomePrimaryPolicy.Connection.WIFI,
+            chosen = setOf(HomePrimaryPolicy.Connection.ANDROID_AUTO), lastConnection = HomePrimaryPolicy.Connection.ANDROID_AUTO,
             usbPhoneDetected = false, sessionActive = false, reconnectTarget = null, wifiScanning = false,
         ))
         val palette = HomeUiHelper.palette(activity, mode)
@@ -160,7 +160,7 @@ class HomeWifiStatusLayoutTest {
             val root = FrameLayout(activity)
             activity.layoutInflater.inflate(R.layout.fragment_home, root, true)
             val decision = HomePrimaryPolicy.decide(HomePrimaryPolicy.Input(
-                chosen = setOf(HomePrimaryPolicy.Connection.WIFI), lastConnection = HomePrimaryPolicy.Connection.WIFI,
+                chosen = setOf(HomePrimaryPolicy.Connection.ANDROID_AUTO), lastConnection = HomePrimaryPolicy.Connection.ANDROID_AUTO,
                 usbPhoneDetected = false, sessionActive = false, reconnectTarget = null, wifiScanning = false,
             ))
             val palette = HomeUiHelper.palette(activity, HomeThemePolicy.Mode.DAY)

@@ -60,7 +60,7 @@ object HomeActionDialog {
         val list = content.findViewById<LinearLayout>(R.id.home_actions_list)
         for (action in actions.sortedBy { it.destructive }) {
             val row = inflater.inflate(R.layout.item_home_action, list, false)
-            val accent = if (action.destructive) palette.usb else palette.text
+            val accent = if (action.destructive) palette.warning else palette.text
             row.background = pressable(palette.tile, palette.tilePressed, tileRadius)
             row.findViewById<ImageView>(R.id.home_action_icon).setImageDrawable(tinted(context, action.icon, accent))
             row.findViewById<TextView>(R.id.home_action_title).apply {
